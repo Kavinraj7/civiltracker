@@ -68,6 +68,20 @@ export interface VendorBillItem {
   total: number;
 }
 
+export interface BillPaymentEntry {
+  id: string;
+  amount: number;
+  date: string;
+  paymentMode?: 'Cash' | 'UPI' | 'Bank Transfer' | 'Cheque';
+  notes?: string;
+  source: 'direct' | 'package';
+  packageId?: string;
+  packageNumber?: string;
+  createdAt: string;
+}
+
+export type VendorBillPayment = BillPaymentEntry;
+
 export interface VendorTransaction {
   id: string;
   vendorId: string;
@@ -90,7 +104,11 @@ export interface VendorTransaction {
   pendingAmount: number; // Auto calculated: totalAmount - paidAmount
   billNumber?: string; // Delivery challan or tax invoice number
   date: string;
-  paymentStatus: 'paid' | 'partial' | 'unpaid';
+  paymentStatus: 'paid' | 'pending' | 'claimed' | 'completed' | 'partial' | 'unpaid';
+  payments?: VendorBillPayment[];
+  settledPackageId?: string;
+  settledPackageNumber?: string;
+  claimedAt?: string;
   notes?: string;
   createdAt: string;
 }
@@ -98,24 +116,30 @@ export interface VendorTransaction {
 export interface ProjectExpense {
   id: string;
   projectId: string;
-  category: 
-    | 'Worker Wages / Labor'
-    | 'Site Fuel & Diesel'
-    | 'Equipment & Machinery Hire'
-    | 'Site Petty Cash & Sundries'
-    | 'Transport & Freight'
-    | 'Permits, Testing & Approvals'
-    | 'Safety & Site Utilities'
-    | 'Subcontractor / Masonry'
-    | 'Other Direct Expense';
+  category:
+  | 'Worker Wages / Labor'
+  | 'Site Fuel & Diesel'
+  | 'Equipment & Machinery Hire'
+  | 'Site Petty Cash & Sundries'
+  | 'Transport & Freight'
+  | 'Permits, Testing & Approvals'
+  | 'Safety & Site Utilities'
+  | 'Subcontractor / Masonry'
+  | 'Other Direct Expense';
   amount: number;
   paidTo: string; // Worker name, labor gang head, machine driver, etc.
   date: string;
   paymentMode: 'Cash' | 'UPI' | 'Bank Transfer' | 'Cheque';
   voucherNo?: string;
   notes?: string;
-  status: 'paid' | 'unpaid'; // All transaction expenses in all categories have mark as paid; unpaid until settled
+  status: 'paid' | 'pending' | 'claimed' | 'completed' | 'unpaid'; // All transaction expenses start pending/unpaid until paid/claimed
+  paidAmount?: number;
+  pendingAmount?: number;
+  payments?: BillPaymentEntry[];
   paidDate?: string;
+  settledPackageId?: string;
+  settledPackageNumber?: string;
+  claimedAt?: string;
   createdAt: string;
 }
 
@@ -170,9 +194,15 @@ export interface DailyWageEntry {
 
   // Grand total for the day
   totalAmount: number;
-  status: 'paid' | 'pending';
+  paidAmount?: number;
+  pendingAmount?: number;
+  payments?: BillPaymentEntry[];
+  status: 'paid' | 'pending' | 'claimed' | 'completed';
   paymentMode?: 'Cash' | 'UPI' | 'Bank Transfer' | 'Cheque';
   paidDate?: string;
+  settledPackageId?: string;
+  settledPackageNumber?: string;
+  claimedAt?: string;
   notes?: string;
   createdAt: string;
 }
@@ -204,13 +234,15 @@ export interface BillingPackage {
 
   // Aggregated financial amounts:
   totalVendorAmount: number;
+  vendorPackageAmounts?: Record<string, number>;
   totalWagesAmount: number;
   totalExpensesAmount: number;
   grandTotal: number;
 
-  // Package payment status
-  status: 'unpaid' | 'paid';
+  // Package payment/claim status
+  status: 'unpaid' | 'paid' | 'claimed';
   paidAt?: string;
+  claimedAt?: string;
   notes?: string;
 }
 

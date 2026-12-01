@@ -1,5 +1,6 @@
 import { VendorTransaction, DailyWageEntry, ProjectExpense, Project, Vendor } from '@/types';
-import { formatCurrency, formatDate } from '@/lib/utils';
+import { formatDate } from '@/lib/utils';
+import { getClientLogoBytes } from '@/lib/clientLogo';
 
 export interface MultiSheetReportData {
   projectName: string;
@@ -12,6 +13,34 @@ export interface MultiSheetReportData {
   projects: Project[];
   vendors: Vendor[];
   billType?: 'all' | 'vendor' | 'wages' | 'expenses';
+  usePendingAmountForVendor?: boolean;
+  vendorPackageAmounts?: Record<string, number>;
+}
+
+function getEffectiveVendorAmount(
+  vt: VendorTransaction,
+  data: Pick<MultiSheetReportData, 'usePendingAmountForVendor' | 'vendorPackageAmounts'>
+): number {
+  if (data.vendorPackageAmounts && data.vendorPackageAmounts[vt.id] !== undefined) {
+    return Number(data.vendorPackageAmounts[vt.id]) || 0;
+  }
+  if (data.usePendingAmountForVendor) {
+    return Math.max(0, Number(vt.pendingAmount) || 0);
+  }
+  return Number(vt.totalAmount) || 0;
+}
+
+function getExportVendorAmount(vt: VendorTransaction, data: MultiSheetReportData): number {
+  if (data.vendorPackageAmounts && data.vendorPackageAmounts[vt.id] !== undefined) {
+    return Math.max(0, Number(data.vendorPackageAmounts[vt.id]) || 0);
+  }
+  if (data.usePendingAmountForVendor) {
+    if (vt.pendingAmount !== undefined && vt.pendingAmount !== null) {
+      return Math.max(0, Number(vt.pendingAmount) || 0);
+    }
+    return Math.max(0, (Number(vt.totalAmount) || 0) - (Number(vt.paidAmount) || 0));
+  }
+  return Number(vt.totalAmount) || 0;
 }
 
 /**
@@ -207,15 +236,17 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
     <numFmt numFmtId="164" formatCode="&quot;₹&quot;#,##0.00"/>
     <numFmt numFmtId="165" formatCode="#,##0.##"/>
   </numFmts>
-  <fonts count="6">
+  <fonts count="8">
     <font><sz val="10"/><name val="Segoe UI"/><color rgb="FF1E293B"/></font>
     <font><b/><sz val="10.5"/><name val="Segoe UI"/><color rgb="FFFFFFFF"/></font>
     <font><b/><sz val="10"/><name val="Segoe UI"/><color rgb="FF0F172A"/></font>
     <font><i/><sz val="9"/><name val="Segoe UI"/><color rgb="FF64748B"/></font>
     <font><b/><sz val="10.5"/><name val="Segoe UI"/><color rgb="FF92400E"/></font>
     <font><b/><sz val="11.5"/><name val="Segoe UI"/><color rgb="FF78350F"/></font>
+    <font><b/><sz val="13"/><name val="Segoe UI"/><color rgb="FF1E3A8A"/></font>
+    <font><sz val="9.5"/><name val="Segoe UI"/><color rgb="FF334155"/></font>
   </fonts>
-  <fills count="7">
+  <fills count="8">
     <fill><patternFill patternType="none"/></fill>
     <fill><patternFill patternType="gray125"/></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FF1E3A8A"/></patternFill></fill>
@@ -223,8 +254,9 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
     <fill><patternFill patternType="solid"><fgColor rgb="FFFEF3C7"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFFDE68A"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/></patternFill></fill>
   </fills>
-  <borders count="4">
+  <borders count="5">
     <border><left/><right/><top/><bottom/><diagonal/></border>
     <border>
       <left style="thin"><color rgb="FFCBD5E1"/></left>
@@ -244,11 +276,17 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
       <top style="thin"><color rgb="FFD97706"/></top>
       <bottom style="double"><color rgb="FFD97706"/></bottom>
     </border>
+    <border>
+      <left/>
+      <right/>
+      <top/>
+      <bottom style="medium"><color rgb="FF1E3A8A"/></bottom>
+    </border>
   </borders>
   <cellStyleXfs count="1">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
   </cellStyleXfs>
-  <cellXfs count="16">
+  <cellXfs count="23">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="0" fontId="1" fillId="2" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="0" fontId="1" fillId="2" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
@@ -265,6 +303,13 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
     <xf numFmtId="164" fontId="5" fillId="5" borderId="3" xfId="0" applyFont="1" applyFill="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="0" fontId="2" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
     <xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="6" fillId="7" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="7" fillId="7" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="7" borderId="0" xfId="0" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="7" borderId="4" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="7" fillId="7" borderId="4" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="4" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
   </cellXfs>
 </styleSheet>`;
 
@@ -290,6 +335,114 @@ function numCell(col: number, row: number, num: number, styleId: number): string
 function emptyCell(col: number, row: number, styleId: number): string {
   const r = `${colName(col)}${row}`;
   return `<c r="${r}" s="${styleId}"/>`;
+}
+
+/**
+ * Builds the standardized top-left logo letterhead banner across Rows 1–4
+ * so every worksheet embeds the client logo at A1 and aligns table content cleanly below.
+ */
+function buildSheetHeader(
+  sheetTitle: string,
+  colCount: number,
+  data: MultiSheetReportData
+): { rowsXml: string; nextRowIdx: number; mergeRefs: string[] } {
+  const lastCol = colName(colCount);
+  const periodLabel = `${formatDate(data.startDate)} to ${formatDate(data.endDate)}`;
+  const projectLabel = `Project: ${data.projectName}${data.projectCode ? ` (${data.projectCode})` : ''}`;
+
+  let rowsXml = '';
+
+  rowsXml += `    <row r="1" ht="26" customHeight="1">
+      ${emptyCell(1, 1, 18)}
+      ${strCell(2, 1, `ELITE HOMES — ${sheetTitle}`, 16)}
+      ${Array.from({ length: Math.max(0, colCount - 2) }, (_, idx) => emptyCell(idx + 3, 1, 16)).join('\n      ')}
+    </row>\n`;
+
+  rowsXml += `    <row r="2" ht="21" customHeight="1">
+      ${emptyCell(1, 2, 18)}
+      ${strCell(2, 2, projectLabel, 17)}
+      ${Array.from({ length: Math.max(0, colCount - 2) }, (_, idx) => emptyCell(idx + 3, 2, 17)).join('\n      ')}
+    </row>\n`;
+
+  rowsXml += `    <row r="3" ht="22" customHeight="1">
+      ${emptyCell(1, 3, 19)}
+      ${strCell(2, 3, `Billing Period: ${periodLabel}`, 20)}
+      ${Array.from({ length: Math.max(0, colCount - 2) }, (_, idx) => emptyCell(idx + 3, 3, 20)).join('\n      ')}
+    </row>\n`;
+
+  rowsXml += `    <row r="4" ht="10" customHeight="1"/>\n`;
+
+  const mergeRefs = [
+    `B1:${lastCol}1`,
+    `B2:${lastCol}2`,
+    `B3:${lastCol}3`,
+  ];
+
+  return { rowsXml, nextRowIdx: 5, mergeRefs };
+}
+
+/**
+ * Wraps worksheet columns, rows, merged cells, and the top-left drawing anchor into valid ECMA-376 XML.
+ */
+function wrapWorksheetXml(colsXml: string, rowsXml: string, mergeRefs: string[]): string {
+  const mergeXml = mergeRefs.length > 0
+    ? `  <mergeCells count="${mergeRefs.length}">\n${mergeRefs.map((ref) => `    <mergeCell ref="${ref}"/>`).join('\n')}\n  </mergeCells>\n`
+    : '';
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+${colsXml}
+  <sheetData>
+${rowsXml}  </sheetData>
+${mergeXml}  <drawing r:id="rId1"/>
+</worksheet>`;
+}
+
+/**
+ * DrawingML anchor placing the 1024x613 Elite Homes logo in the top-left corner (Col A, Rows 1–3)
+ * with aspect ratio locked and clean insets inside Rows 1–3.
+ */
+function buildDrawingXml(): string {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <xdr:twoCellAnchor editAs="oneCell">
+    <xdr:from>
+      <xdr:col>0</xdr:col>
+      <xdr:colOff>57150</xdr:colOff>
+      <xdr:row>0</xdr:row>
+      <xdr:rowOff>38100</xdr:rowOff>
+    </xdr:from>
+    <xdr:to>
+      <xdr:col>0</xdr:col>
+      <xdr:colOff>1393695</xdr:colOff>
+      <xdr:row>2</xdr:row>
+      <xdr:rowOff>241300</xdr:rowOff>
+    </xdr:to>
+    <xdr:pic>
+      <xdr:nvPicPr>
+        <xdr:cNvPr id="2" name="Picture 1" descr="Elite Homes"/>
+        <xdr:cNvPicPr>
+          <a:picLocks noChangeAspect="1"/>
+        </xdr:cNvPicPr>
+      </xdr:nvPicPr>
+      <xdr:blipFill>
+        <a:blip r:embed="rId1"/>
+        <a:stretch>
+          <a:fillRect/>
+        </a:stretch>
+      </xdr:blipFill>
+      <xdr:spPr>
+        <a:xfrm>
+          <a:off x="57150" y="38100"/>
+          <a:ext cx="1336545" cy="800100"/>
+        </a:xfrm>
+        <a:prstGeom prst="rect">
+          <a:avLst/>
+        </a:prstGeom>
+      </xdr:spPr>
+    </xdr:pic>
+    <xdr:clientData/>
+  </xdr:twoCellAnchor>
+</xdr:wsDr>`;
 }
 
 /**
@@ -337,8 +490,9 @@ function buildWagesWorksheet(data: MultiSheetReportData): string {
 
   const grandWagesTotal = sumContractorAmount + sumMaesthriAmount + sumGentsAmount + sumLadiesAmount + sumExtraAmount;
 
-  let rowsXml = '';
-  let rowIdx = 1;
+  const { rowsXml: headerXml, nextRowIdx, mergeRefs } = buildSheetHeader('DAILY LABOUR WAGES REPORT', 7, data);
+  let rowsXml = headerXml;
+  let rowIdx = nextRowIdx;
 
   // Header row (Columns A-G: Date, Contractors, Maesthri, Gents, Ladies, Extra Workers, Day Grand Total)
   rowsXml += `    <row r="${rowIdx}" ht="26" customHeight="1">
@@ -388,7 +542,7 @@ function buildWagesWorksheet(data: MultiSheetReportData): string {
         extraStr = `Extra: ₹${extraDayTotal}`;
       }
 
-      const standardTotal = 
+      const standardTotal =
         (cCount * (w.contractorRate || contractorRate)) +
         (mCount * (w.maesthriRate || maesthriRate)) +
         (gCount * (w.gentsRate || gentsRate)) +
@@ -444,20 +598,19 @@ function buildWagesWorksheet(data: MultiSheetReportData): string {
       ${numCell(7, rowIdx, grandWagesTotal, 13)}
     </row>\n`;
 
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <cols>
-    <col min="1" max="1" width="16" customWidth="1"/>
+  return wrapWorksheetXml(
+    `  <cols>
+    <col min="1" max="1" width="24" customWidth="1"/>
     <col min="2" max="2" width="16" customWidth="1"/>
     <col min="3" max="3" width="16" customWidth="1"/>
     <col min="4" max="4" width="16" customWidth="1"/>
     <col min="5" max="5" width="16" customWidth="1"/>
     <col min="6" max="6" width="38" customWidth="1"/>
     <col min="7" max="7" width="22" customWidth="1"/>
-  </cols>
-  <sheetData>
-${rowsXml}  </sheetData>
-</worksheet>`;
+  </cols>`,
+    rowsXml,
+    mergeRefs
+  );
 }
 
 /**
@@ -468,8 +621,9 @@ function buildVendorWorksheet(data: MultiSheetReportData): string {
 
   const sortedBills = [...vendorBills].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
 
-  let rowsXml = '';
-  let rowIdx = 1;
+  const { rowsXml: headerXml, nextRowIdx, mergeRefs } = buildSheetHeader('VENDOR MATERIAL & SUPPLY BILLS', 5, data);
+  let rowsXml = headerXml;
+  let rowIdx = nextRowIdx;
 
   // Header row (Columns A-E)
   rowsXml += `    <row r="${rowIdx}" ht="26" customHeight="1">
@@ -496,8 +650,11 @@ function buildVendorWorksheet(data: MultiSheetReportData): string {
     sortedBills.forEach((vt) => {
       const vName = vendors.find((v) => v.id === vt.vendorId)?.name || 'Vendor';
       const pName = projects.find((p) => p.id === vt.projectId)?.name || projectName;
-      const billTotal = Number(vt.totalAmount) || 0;
-      grandVendorTotal += billTotal;
+      const fullTotal = Number(vt.totalAmount) || 0;
+      const billTotal = getEffectiveVendorAmount(vt, data);
+      const payableTotal = getExportVendorAmount(vt, data);
+      const alreadyPaidDiff = Math.max(0, Math.round((billTotal - payableTotal) * 100) / 100);
+      grandVendorTotal += payableTotal;
 
       const hasTransport = Boolean(vt.transportVehicleType || (Number(vt.transportCharges) > 0));
       const hasService = Boolean(Number(vt.serviceCharge) > 0);
@@ -525,13 +682,13 @@ function buildVendorWorksheet(data: MultiSheetReportData): string {
           rowIdx++;
         });
       } else {
-        const materialTotal = billTotal - (Number(vt.transportCharges) || 0) - (Number(vt.serviceCharge) || 0);
+        const materialTotal = fullTotal - (Number(vt.transportCharges) || 0) - (Number(vt.serviceCharge) || 0);
         rowsXml += `    <row r="${rowIdx}" ht="20" customHeight="1">
       ${strCell(1, rowIdx, formatDate(vt.date), 5)}
       ${strCell(2, rowIdx, pName, 4)}
       ${strCell(3, rowIdx, vt.material || 'Construction Materials', 4)}
       ${strCell(4, rowIdx, `${vt.quantity || 1} ${vt.unit || 'Lots'}`, 5)}
-      ${numCell(5, rowIdx, materialTotal > 0 ? materialTotal : billTotal, 7)}
+      ${numCell(5, rowIdx, materialTotal > 0 ? materialTotal : fullTotal, 7)}
     </row>\n`;
         rowIdx++;
       }
@@ -560,13 +717,25 @@ function buildVendorWorksheet(data: MultiSheetReportData): string {
         rowIdx++;
       }
 
+      // Already Paid deduction row (when partial payments were made prior to package)
+      if (alreadyPaidDiff > 0) {
+        rowsXml += `    <row r="${rowIdx}" ht="20" customHeight="1">
+      ${emptyCell(1, rowIdx, 4)}
+      ${emptyCell(2, rowIdx, 4)}
+      ${strCell(3, rowIdx, 'Less: Already Paid Directly', 15)}
+      ${strCell(4, rowIdx, 'Deducted', 10)}
+      ${numCell(5, rowIdx, -alreadyPaidDiff, 7)}
+    </row>\n`;
+        rowIdx++;
+      }
+
       // Bill Total in Bold
       rowsXml += `    <row r="${rowIdx}" ht="23" customHeight="1">
       ${emptyCell(1, rowIdx, 8)}
       ${emptyCell(2, rowIdx, 8)}
-      ${strCell(3, rowIdx, `Bill #${vt.billNumber || 'N/A'} Total`, 8)}
+      ${strCell(3, rowIdx, alreadyPaidDiff > 0 ? `Bill #${vt.billNumber || 'N/A'} Pending Payable` : `Bill #${vt.billNumber || 'N/A'} Total`, 8)}
       ${emptyCell(4, rowIdx, 8)}
-      ${numCell(5, rowIdx, billTotal, 9)}
+      ${numCell(5, rowIdx, payableTotal, 9)}
     </row>\n`;
       rowIdx++;
     });
@@ -581,18 +750,17 @@ function buildVendorWorksheet(data: MultiSheetReportData): string {
       ${numCell(5, rowIdx, grandVendorTotal, 13)}
     </row>\n`;
 
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <cols>
-    <col min="1" max="1" width="16" customWidth="1"/>
+  return wrapWorksheetXml(
+    `  <cols>
+    <col min="1" max="1" width="24" customWidth="1"/>
     <col min="2" max="2" width="24" customWidth="1"/>
     <col min="3" max="3" width="34" customWidth="1"/>
     <col min="4" max="4" width="16" customWidth="1"/>
     <col min="5" max="5" width="22" customWidth="1"/>
-  </cols>
-  <sheetData>
-${rowsXml}  </sheetData>
-</worksheet>`;
+  </cols>`,
+    rowsXml,
+    mergeRefs
+  );
 }
 
 /**
@@ -603,8 +771,9 @@ function buildExpensesWorksheet(data: MultiSheetReportData): string {
 
   const sortedExpenses = [...projectExpenses].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
 
-  let rowsXml = '';
-  let rowIdx = 1;
+  const { rowsXml: headerXml, nextRowIdx, mergeRefs } = buildSheetHeader('DIRECT SITE EXPENSES REPORT', 4, data);
+  let rowsXml = headerXml;
+  let rowIdx = nextRowIdx;
 
   // Header row (Columns A-D: Date, Project Name, Category / Expense Item, Amount)
   rowsXml += `    <row r="${rowIdx}" ht="26" customHeight="1">
@@ -631,7 +800,7 @@ function buildExpensesWorksheet(data: MultiSheetReportData): string {
       const amt = Number(pe.amount) || 0;
       grandExpTotal += amt;
 
-      const desc = pe.category 
+      const desc = pe.category
         ? `${pe.category.toUpperCase()}${pe.notes ? ` - ${pe.notes}` : ''}`
         : (pe.notes || 'GENERAL');
 
@@ -653,17 +822,16 @@ function buildExpensesWorksheet(data: MultiSheetReportData): string {
       ${numCell(4, rowIdx, grandExpTotal, 13)}
     </row>\n`;
 
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <cols>
-    <col min="1" max="1" width="16" customWidth="1"/>
+  return wrapWorksheetXml(
+    `  <cols>
+    <col min="1" max="1" width="24" customWidth="1"/>
     <col min="2" max="2" width="24" customWidth="1"/>
     <col min="3" max="3" width="36" customWidth="1"/>
     <col min="4" max="4" width="20" customWidth="1"/>
-  </cols>
-  <sheetData>
-${rowsXml}  </sheetData>
-</worksheet>`;
+  </cols>`,
+    rowsXml,
+    mergeRefs
+  );
 }
 
 /**
@@ -672,13 +840,14 @@ ${rowsXml}  </sheetData>
 function buildSummaryWorksheet(data: MultiSheetReportData): string {
   const { vendorBills, dailyWages, projectExpenses, projectName, startDate, endDate } = data;
 
-  const totalVendor = vendorBills.reduce((s, v) => s + (Number(v.totalAmount) || 0), 0);
+  const totalVendor = vendorBills.reduce((s, v) => s + getEffectiveVendorAmount(v, data), 0);
   const totalWages = dailyWages.reduce((s, w) => s + (Number(w.totalAmount) || 0), 0);
   const totalExpenses = projectExpenses.reduce((s, e) => s + (Number(e.amount) || 0), 0);
   const grandTotal = totalVendor + totalWages + totalExpenses;
 
-  let rowsXml = '';
-  let rowIdx = 1;
+  const { rowsXml: headerXml, nextRowIdx, mergeRefs } = buildSheetHeader('CLIENT BILLING SUMMARY', 3, data);
+  let rowsXml = headerXml;
+  let rowIdx = nextRowIdx;
 
   // Header row (Columns A-C)
   rowsXml += `    <row r="${rowIdx}" ht="26" customHeight="1">
@@ -727,16 +896,184 @@ function buildSummaryWorksheet(data: MultiSheetReportData): string {
       ${numCell(3, rowIdx, grandTotal, 13)}
     </row>\n`;
 
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <cols>
+  return wrapWorksheetXml(
+    `  <cols>
     <col min="1" max="1" width="34" customWidth="1"/>
     <col min="2" max="2" width="48" customWidth="1"/>
     <col min="3" max="3" width="24" customWidth="1"/>
-  </cols>
-  <sheetData>
-${rowsXml}  </sheetData>
-</worksheet>`;
+  </cols>`,
+    rowsXml,
+    mergeRefs
+  );
+}
+
+/**
+ * Builds the consolidated Receipt worksheet strictly within columns A–D
+ * (Billing Category, Date, Description / Scope, Amount),
+ * listing Vendor Bills first (materials bought), Wages Bills second (worker counts),
+ * Site Expenses third (expense details), one row per bill, followed by Grand Total.
+ */
+function buildReceiptWorksheet(data: MultiSheetReportData): string {
+  const { vendorBills, dailyWages, projectExpenses, vendors, projects, projectName, projectCode } = data;
+
+  const { rowsXml: headerXml, nextRowIdx, mergeRefs } = buildSheetHeader('RECEIPT', 4, data);
+  let rowsXml = headerXml;
+  let rowIdx = nextRowIdx;
+
+  // Header row (Columns A-D: exact same columns as Client Billing Summary + Date between Billing Category and Description / Scope)
+  rowsXml += `    <row r="${rowIdx}" ht="26" customHeight="1">
+      ${strCell(1, rowIdx, 'Billing Category', 1)}
+      ${strCell(2, rowIdx, 'Date', 1)}
+      ${strCell(3, rowIdx, 'Description / Scope', 1)}
+      ${strCell(4, rowIdx, 'Amount', 1)}
+    </row>\n`;
+  rowIdx++;
+
+  const sortedBills = [...vendorBills].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const sortedWages = [...dailyWages].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const sortedExpenses = [...projectExpenses].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+
+  const pRef = projects.find((p) => p.name === projectName || p.code === projectCode);
+  const contractorRate = sortedWages.find((w) => w.contractorRate)?.contractorRate || pRef?.contractorWage || 1500;
+  const maesthriRate = sortedWages.find((w) => w.maesthriRate)?.maesthriRate || pRef?.maesthriWage || 1200;
+  const gentsRate = sortedWages.find((w) => w.gentsRate)?.gentsRate || pRef?.gentsWage || 900;
+  const ladiesRate = sortedWages.find((w) => w.ladiesRate)?.ladiesRate || pRef?.ladiesWage || 700;
+
+  let grandTotal = 0;
+  let rowCount = 0;
+
+  // 1. Vendor Bills (show materials bought in each bill)
+  sortedBills.forEach((vt) => {
+    const vName = vendors.find((v) => v.id === vt.vendorId)?.name || 'Vendor';
+    const billTotal = getEffectiveVendorAmount(vt, data);
+    const payableTotal = getExportVendorAmount(vt, data);
+    const alreadyPaidDiff = Math.max(0, Math.round((billTotal - payableTotal) * 100) / 100);
+    grandTotal += payableTotal;
+    rowCount++;
+
+    const materialsList = vt.items && vt.items.length > 0
+      ? vt.items.map((item) => `${item.material || 'Material'} (${item.quantity || 1} ${item.unit || 'units'})`).join(', ')
+      : `${vt.material || 'Construction Materials'} (${vt.quantity || 1} ${vt.unit || 'Lots'})`;
+
+    const extras: string[] = [];
+    if (vt.transportVehicleType || Number(vt.transportCharges) > 0) {
+      extras.push(`Transport: ${vt.transportVehicleType || 'Delivery'} (₹${Number(vt.transportCharges) || 0})`);
+    }
+    if (Number(vt.serviceCharge) > 0) {
+      extras.push(`Service Charge: ₹${Number(vt.serviceCharge) || 0}`);
+    }
+    if (alreadyPaidDiff > 0) {
+      extras.push(`Less Paid Directly: ₹${alreadyPaidDiff}`);
+    }
+
+    const billPrefix = `${vName}${vt.billNumber ? ` (#${vt.billNumber})` : ''}`;
+    const desc = `${billPrefix}: ${materialsList}${extras.length > 0 ? ` | ${extras.join(', ')}` : ''}`;
+    const lineCount = Math.max(1, Math.ceil(desc.length / 58));
+    const rowHt = Math.max(22, lineCount * 15 + 6);
+
+    rowsXml += `    <row r="${rowIdx}" ht="${rowHt}" customHeight="1">
+      ${strCell(1, rowIdx, 'Vendor Bill', 4)}
+      ${strCell(2, rowIdx, formatDate(vt.date), 5)}
+      ${strCell(3, rowIdx, desc, 21)}
+      ${numCell(4, rowIdx, payableTotal, 7)}
+    </row>\n`;
+    rowIdx++;
+  });
+
+  // 2. Daily Wages Bills (show all workers count)
+  sortedWages.forEach((w) => {
+    const cCount = Number(w.contractorCount) || 0;
+    const mCount = Number(w.maesthriCount) || 0;
+    const gCount = Number(w.gentsCount) || 0;
+    const lCount = Number(w.ladiesCount) || 0;
+
+    let extraDayTotal = 0;
+    let extraPart = '';
+    if (w.extraWorkers && w.extraWorkers.length > 0) {
+      const parts = w.extraWorkers.map((e) => {
+        const c = Number(e.count) || 0;
+        const r = Number(e.ratePerDay) || 0;
+        extraDayTotal += (Number(e.total) || (c * r));
+        const catLabel = e.category ? ` [${e.category}]` : '';
+        return `${e.nameOrRole || 'Worker'}${catLabel}: ${c}`;
+      });
+      extraPart = `; Extra Workers: ${parts.join(', ')}`;
+    } else if (Number(w.extraWorkersTotal) > 0) {
+      extraDayTotal = Number(w.extraWorkersTotal) || 0;
+      extraPart = `; Extra Workers`;
+    }
+
+    const standardTotal =
+      (cCount * (w.contractorRate || contractorRate)) +
+      (mCount * (w.maesthriRate || maesthriRate)) +
+      (gCount * (w.gentsRate || gentsRate)) +
+      (lCount * (w.ladiesRate || ladiesRate));
+    const dayTotal = Number(w.totalAmount) || (standardTotal + extraDayTotal);
+    grandTotal += dayTotal;
+    rowCount++;
+
+    const desc = `Contractors: ${cCount}, Maesthri: ${mCount}, Gents: ${gCount}, Ladies: ${lCount}${extraPart}`;
+    const lineCount = Math.max(1, Math.ceil(desc.length / 58));
+    const rowHt = Math.max(22, lineCount * 15 + 6);
+
+    rowsXml += `    <row r="${rowIdx}" ht="${rowHt}" customHeight="1">
+      ${strCell(1, rowIdx, 'Daily Wages', 4)}
+      ${strCell(2, rowIdx, formatDate(w.date), 5)}
+      ${strCell(3, rowIdx, desc, 21)}
+      ${numCell(4, rowIdx, dayTotal, 7)}
+    </row>\n`;
+    rowIdx++;
+  });
+
+  // 3. Site Expenses Bills (show all expenses in each bill)
+  sortedExpenses.forEach((pe) => {
+    const amt = Number(pe.amount) || 0;
+    grandTotal += amt;
+    rowCount++;
+
+    const desc = pe.category
+      ? `${pe.category.toUpperCase()}${pe.notes ? ` - ${pe.notes}` : ''}`
+      : (pe.notes || 'GENERAL');
+    const lineCount = Math.max(1, Math.ceil(desc.length / 58));
+    const rowHt = Math.max(22, lineCount * 15 + 6);
+
+    rowsXml += `    <row r="${rowIdx}" ht="${rowHt}" customHeight="1">
+      ${strCell(1, rowIdx, 'Site Expenses', 4)}
+      ${strCell(2, rowIdx, formatDate(pe.date), 5)}
+      ${strCell(3, rowIdx, desc, 21)}
+      ${numCell(4, rowIdx, amt, 7)}
+    </row>\n`;
+    rowIdx++;
+  });
+
+  if (rowCount === 0) {
+    rowsXml += `    <row r="${rowIdx}" ht="22" customHeight="1">
+      ${strCell(1, rowIdx, 'No bills found', 4)}
+      ${emptyCell(2, rowIdx, 5)}
+      ${strCell(3, rowIdx, 'No vendor bills, wages, or site expenses for selected criteria', 4)}
+      ${numCell(4, rowIdx, 0, 7)}
+    </row>\n`;
+    rowIdx++;
+  }
+
+  // Grand Total Row
+  rowsXml += `    <row r="${rowIdx}" ht="28" customHeight="1">
+      ${strCell(1, rowIdx, 'Grand Total', 11)}
+      ${emptyCell(2, rowIdx, 11)}
+      ${strCell(3, rowIdx, `Total (${sortedBills.length} Vendor Bills, ${sortedWages.length} Wage Bills, ${sortedExpenses.length} Site Expenses)`, 22)}
+      ${numCell(4, rowIdx, grandTotal, 13)}
+    </row>\n`;
+
+  return wrapWorksheetXml(
+    `  <cols>
+    <col min="1" max="1" width="26" customWidth="1"/>
+    <col min="2" max="2" width="16" customWidth="1"/>
+    <col min="3" max="3" width="64" customWidth="1"/>
+    <col min="4" max="4" width="22" customWidth="1"/>
+  </cols>`,
+    rowsXml,
+    mergeRefs
+  );
 }
 
 /**
@@ -765,6 +1102,7 @@ export function generateMultiSheetXlsx(data: MultiSheetReportData): Uint8Array {
     sheets.push({ name: 'Vendor Bills', filename: 'sheet2.xml', content: buildVendorWorksheet(data) });
     sheets.push({ name: 'Site Expenses', filename: 'sheet3.xml', content: buildExpensesWorksheet(data) });
     sheets.push({ name: 'Client Billing Summary', filename: 'sheet4.xml', content: buildSummaryWorksheet(data) });
+    sheets.push({ name: 'Receipt', filename: 'sheet5.xml', content: buildReceiptWorksheet(data) });
   }
 
   // Build [Content_Types].xml
@@ -772,11 +1110,13 @@ export function generateMultiSheetXlsx(data: MultiSheetReportData): Uint8Array {
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="jpg" ContentType="image/jpeg"/>
   <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
   <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>\n`;
 
-  sheets.forEach((s) => {
+  sheets.forEach((s, idx) => {
     contentTypesXml += `  <Override PartName="/xl/worksheets/${s.filename}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>\n`;
+    contentTypesXml += `  <Override PartName="/xl/drawings/drawing${idx + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>\n`;
   });
   contentTypesXml += `</Types>`;
 
@@ -805,16 +1145,32 @@ export function generateMultiSheetXlsx(data: MultiSheetReportData): Uint8Array {
   workbookXml += `  </sheets>
 </workbook>`;
 
+  const drawingXml = buildDrawingXml();
+  const drawingRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.jpg"/>
+</Relationships>`;
+
   const zipFiles: ZipFileItem[] = [
     { name: '[Content_Types].xml', data: contentTypesXml },
     { name: '_rels/.rels', data: rootRelsXml },
     { name: 'xl/_rels/workbook.xml.rels', data: wbRelsXml },
     { name: 'xl/workbook.xml', data: workbookXml },
     { name: 'xl/styles.xml', data: STYLES_XML },
+    { name: 'xl/media/image1.jpg', data: getClientLogoBytes() },
   ];
 
-  sheets.forEach((s) => {
+  sheets.forEach((s, idx) => {
+    const drawingFile = `drawing${idx + 1}.xml`;
+    const sheetRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/${drawingFile}"/>
+</Relationships>`;
+
     zipFiles.push({ name: `xl/worksheets/${s.filename}`, data: s.content });
+    zipFiles.push({ name: `xl/worksheets/_rels/${s.filename}.rels`, data: sheetRelsXml });
+    zipFiles.push({ name: `xl/drawings/${drawingFile}`, data: drawingXml });
+    zipFiles.push({ name: `xl/drawings/_rels/${drawingFile}.rels`, data: drawingRelsXml });
   });
 
   return createZip(zipFiles);

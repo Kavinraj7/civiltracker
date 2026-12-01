@@ -3,22 +3,22 @@
 import React, { useState } from 'react';
 import { useData } from '@/lib/dataContext';
 import { Project } from '@/types';
-import { 
-  Building2, 
-  Plus, 
-  Search, 
-  MapPin, 
-  Phone, 
-  Mail, 
-  TrendingUp, 
-  Truck, 
-  Users, 
+import {
+  Building2,
+  Plus,
+  Search,
+  MapPin,
+  Phone,
+  Mail,
+  TrendingUp,
+  Truck,
+  Users,
   ArrowLeftRight,
   Trash2,
   Ruler,
   Shield
 } from 'lucide-react';
-import { formatCurrency, formatCompactNumber } from '@/lib/utils';
+import { formatCurrency, formatCompactNumber, getWageAmounts, getExpenseAmounts } from '@/lib/utils';
 import { ConfirmDeleteModal } from '@/components/ConfirmDeleteModal';
 
 interface ProjectsViewProps {
@@ -35,11 +35,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   onOpenClientPayment,
   onOpenProjectExpense,
 }) => {
-  const { 
-    projects, 
-    clientPayments, 
-    vendorTransactions, 
-    projectExpenses, 
+  const {
+    projects,
+    clientPayments,
+    vendorTransactions,
+    projectExpenses,
     internalTransactions,
     dailyWages,
     deleteProject,
@@ -57,12 +57,12 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   }, [projects]);
 
   const filteredProjects = projects.filter((p) => {
-    const matchesSearch = 
+    const matchesSearch =
       p.name.toLowerCase().includes(search.toLowerCase()) ||
       p.code.toLowerCase().includes(search.toLowerCase()) ||
       p.location.toLowerCase().includes(search.toLowerCase()) ||
       p.clientName.toLowerCase().includes(search.toLowerCase());
-    
+
     const matchesStatus = statusFilter === 'all' || p.status === statusFilter;
     const matchesIncharge = inchargeFilter === 'all' || p.assignedInchargeName === inchargeFilter || p.assignedInchargeId === inchargeFilter;
     return matchesSearch && matchesStatus && matchesIncharge;
@@ -70,7 +70,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
   return (
     <div className="space-y-6">
-      
+
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -83,7 +83,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         {currentUserRole !== 'Incharge' && (
           <button
             onClick={onOpenNewProject}
-            className="flex items-center space-x-2 px-4 py-2.5 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl font-bold text-sm transition-all shadow-sm active:scale-95"
+            className="w-full sm:w-auto flex items-center justify-center space-x-2 px-4 py-2.5 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl font-bold text-sm transition-all shadow-sm active:scale-95 shrink-0"
           >
             <Plus className="w-4 h-4 stroke-[2.5]" />
             <span>Create New Project</span>
@@ -116,16 +116,15 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           ))}
         </select>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0">
           {(['all', 'active', 'completed', 'on_hold'] as const).map((st) => (
             <button
               key={st}
               onClick={() => setStatusFilter(st)}
-              className={`px-3 py-2 rounded-xl text-xs font-bold capitalize transition-all ${
-                statusFilter === st
-                  ? 'bg-amber-500 text-slate-950 shadow-sm'
-                  : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
-              }`}
+              className={`px-3 py-2 rounded-xl text-xs font-bold capitalize whitespace-nowrap transition-all shrink-0 ${statusFilter === st
+                ? 'bg-amber-500 text-slate-950 shadow-sm'
+                : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+                }`}
             >
               {st === 'on_hold' ? 'On Hold' : st}
             </button>
@@ -151,15 +150,15 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
           const directExp = projectExpenses
             .filter((pe) => pe.projectId === p.id)
-            .reduce((sum, pe) => sum + (Number(pe.amount) || 0), 0);
+            .reduce((sum, pe) => sum + getExpenseAmounts(pe).paid, 0);
 
           const wagesPaid = dailyWages
-            .filter((dw) => dw.projectId === p.id && dw.status === 'paid')
-            .reduce((sum, dw) => sum + (Number(dw.totalAmount) || 0), 0);
+            .filter((dw) => dw.projectId === p.id)
+            .reduce((sum, dw) => sum + getWageAmounts(dw).paid, 0);
 
           const wagesPending = dailyWages
-            .filter((dw) => dw.projectId === p.id && dw.status === 'pending')
-            .reduce((sum, dw) => sum + (Number(dw.totalAmount) || 0), 0);
+            .filter((dw) => dw.projectId === p.id)
+            .reduce((sum, dw) => sum + getWageAmounts(dw).pending, 0);
 
           // Internal Transfers
           const transfersIn = internalTransactions
@@ -207,13 +206,12 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                       {p.name}
                     </h3>
                   </div>
-                  <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                    p.status === 'active'
-                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                      : p.status === 'completed'
+                  <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${p.status === 'active'
+                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                    : p.status === 'completed'
                       ? 'bg-blue-50 text-blue-800 border border-blue-200'
                       : 'bg-slate-100 text-slate-600 border border-slate-200'
-                  }`}>
+                    }`}>
                     {p.status}
                   </span>
                 </div>
@@ -251,7 +249,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
                 {/* Financial KPI Grid */}
                 <div className="grid grid-cols-2 gap-2 mt-4 text-xs">
-                  
+
                   {/* Income */}
                   <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
                     <div className="text-[10px] uppercase font-bold text-slate-500 flex items-center justify-between">
@@ -304,9 +302,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                       <span>Internal KPI</span>
                       <ArrowLeftRight className="w-3 h-3 text-purple-600" />
                     </div>
-                    <div className={`font-mono text-sm font-bold mt-1 ${
-                      netInternal > 0 ? 'text-emerald-700' : netInternal < 0 ? 'text-purple-700' : 'text-slate-500'
-                    }`}>
+                    <div className={`font-mono text-sm font-bold mt-1 ${netInternal > 0 ? 'text-emerald-700' : netInternal < 0 ? 'text-purple-700' : 'text-slate-500'
+                      }`}>
                       {netInternal > 0 ? `+${formatCompactNumber(netInternal)}` : formatCompactNumber(netInternal)}
                     </div>
                     <div className="text-[9px] text-slate-500 flex justify-between mt-0.5">

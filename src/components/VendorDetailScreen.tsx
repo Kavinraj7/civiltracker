@@ -17,8 +17,10 @@ import {
   CheckCircle2,
   AlertCircle
 } from 'lucide-react';
-import { formatCurrency, formatCompactNumber, formatDate } from '@/lib/utils';
+import { formatCurrency, formatCompactNumber, formatDate, getVendorAmounts } from '@/lib/utils';
 import { ConfirmDeleteModal } from '@/components/ConfirmDeleteModal';
+import { ConfirmClaimModal } from '@/components/ConfirmClaimModal';
+import { MakePaymentModal } from '@/components/MakePaymentModal';
 
 interface VendorDetailScreenProps {
   vendor: Vendor;
@@ -34,8 +36,7 @@ export const VendorDetailScreen: React.FC<VendorDetailScreenProps> = ({
   const { 
     vendorTransactions, 
     projects, 
-    updateVendorTransactionPayment, 
-    markVendorTransactionPaid,
+    markVendorTransactionClaimed,
     deleteVendorTransaction,
     deleteVendor,
     currentUserRole
@@ -43,8 +44,8 @@ export const VendorDetailScreen: React.FC<VendorDetailScreenProps> = ({
 
   const [projectFilter, setProjectFilter] = useState<string>('all');
   const [inchargeFilter, setInchargeFilter] = useState<string>('all');
-  const [payingTxId, setPayingTxId] = useState<string | null>(null);
-  const [payAmount, setPayAmount] = useState<string>('');
+  const [paymentTargetTx, setPaymentTargetTx] = useState<VendorTransaction | null>(null);
+  const [claimTargetTx, setClaimTargetTx] = useState<VendorTransaction | null>(null);
   const [expandedTxId, setExpandedTxId] = useState<string | null>(null);
   const [isDeletingVendor, setIsDeletingVendor] = useState(false);
   const [txToDelete, setTxToDelete] = useState<VendorTransaction | null>(null);
@@ -79,15 +80,6 @@ export const VendorDetailScreen: React.FC<VendorDetailScreenProps> = ({
   const totalPaid = filteredTransactions.reduce((sum, tx) => sum + (Number(tx.paidAmount) || 0), 0);
   const totalPending = filteredTransactions.reduce((sum, tx) => sum + (Number(tx.pendingAmount) || 0), 0);
 
-  // Partial pay balance handler
-  const handlePayBalance = async (tx: VendorTransaction) => {
-    const val = Number(payAmount);
-    if (!val || val <= 0) return;
-    await updateVendorTransactionPayment(tx.id, val);
-    setPayingTxId(null);
-    setPayAmount('');
-  };
-
   const handleDeleteVendorConfirm = async () => {
     await deleteVendor(vendor.id);
     onBack();
@@ -97,38 +89,39 @@ export const VendorDetailScreen: React.FC<VendorDetailScreenProps> = ({
     <div className="space-y-6 animate-in fade-in duration-150">
       
       {/* Top Bar: Back to Vendors + Actions */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <button
           onClick={onBack}
           className="inline-flex items-center space-x-2 text-xs font-bold text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-100 px-3.5 py-2 rounded-xl border border-slate-200 transition-colors shadow-sm"
         >
-          <ArrowLeft className="w-4 h-4" />
-          <span>Back to Suppliers &amp; Vendors</span>
+          <ArrowLeft className="w-4 h-4 shrink-0" />
+          <span className="sm:hidden">Back</span>
+          <span className="hidden sm:inline">Back to Suppliers &amp; Vendors</span>
         </button>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex flex-wrap items-center gap-2">
           {currentUserRole !== 'Incharge' && (
             <button
               onClick={() => setIsDeletingVendor(true)}
-              className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-rose-600 hover:text-rose-700 bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-300 rounded-xl transition-colors shadow-sm"
+              className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-rose-600 hover:text-rose-700 bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-300 rounded-xl transition-colors shadow-sm"
             >
-              <Trash2 className="w-4 h-4" />
-              <span>Delete Vendor</span>
+              <Trash2 className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">Delete Vendor</span>
             </button>
           )}
 
           <button
             onClick={() => onOpenVendorTransaction(vendor.id, projectFilter !== 'all' ? projectFilter : undefined)}
-            className="flex items-center space-x-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold text-xs transition-all shadow-md shadow-blue-600/20 active:scale-95"
+            className="flex items-center space-x-2 px-3.5 sm:px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold text-xs transition-all shadow-md shadow-blue-600/20 active:scale-95"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-4 h-4 shrink-0" />
             <span>Add Material Delivery</span>
           </button>
         </div>
       </div>
 
       {/* Main Vendor Profile Card */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-5">
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <div className="flex flex-wrap items-center gap-2">
@@ -310,9 +303,9 @@ export const VendorDetailScreen: React.FC<VendorDetailScreenProps> = ({
               <tbody className="divide-y divide-slate-100">
                 {filteredTransactions.map((tx) => {
                   const proj = projects.find((p) => p.id === tx.projectId);
-                  const isPaying = payingTxId === tx.id;
                   const isExpanded = expandedTxId === tx.id;
                   const hasItems = tx.items && tx.items.length > 0;
+                  const { isPaid, isClaimed, pending, statusLabel } = getVendorAmounts(tx);
 
                   return (
                     <React.Fragment key={tx.id}>
@@ -370,61 +363,36 @@ export const VendorDetailScreen: React.FC<VendorDetailScreenProps> = ({
 
                         <td className="py-3 px-3.5 whitespace-nowrap">
                           <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                            tx.paymentStatus === 'paid'
+                            isClaimed
+                              ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                              : isPaid
                               ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                              : tx.paymentStatus === 'partial'
-                              ? 'bg-amber-50 text-amber-900 border border-amber-200'
-                              : 'bg-rose-50 text-rose-700 border border-rose-200'
+                              : 'bg-amber-50 text-amber-900 border border-amber-200'
                           }`}>
-                            {tx.paymentStatus}
+                            {statusLabel}
                           </span>
                         </td>
 
                         <td className="py-3 px-3.5 text-right whitespace-nowrap">
                           <div className="flex items-center justify-end space-x-1.5">
-                            {tx.pendingAmount > 0 && !isPaying && (
-                              <>
-                                <button
-                                  onClick={() => markVendorTransactionPaid(tx.id)}
-                                  className="px-2.5 py-1 bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100 rounded-lg text-[11px] font-bold transition-colors"
-                                  title="Mark as fully paid"
-                                >
-                                  Mark Paid
-                                </button>
-                                <button
-                                  onClick={() => {
-                                    setPayingTxId(tx.id);
-                                    setPayAmount(tx.pendingAmount.toString());
-                                  }}
-                                  className="px-2 py-1 bg-slate-100 border border-slate-200 text-slate-700 hover:bg-slate-200 rounded-lg text-[11px] font-medium"
-                                >
-                                  Partial Pay
-                                </button>
-                              </>
+                            {pending > 0 && (
+                              <button
+                                onClick={() => setPaymentTargetTx(tx)}
+                                className="px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[11px] font-bold transition-colors shadow-xs"
+                                title="Make payment towards this vendor bill"
+                              >
+                                Make Payment
+                              </button>
                             )}
 
-                            {isPaying && (
-                              <div className="flex items-center space-x-1">
-                                <input
-                                  type="number"
-                                  value={payAmount}
-                                  onChange={(e) => setPayAmount(e.target.value)}
-                                  placeholder="Amount"
-                                  className="w-20 px-2 py-1 bg-white border border-slate-300 rounded text-xs text-slate-900 font-mono font-bold"
-                                />
-                                <button
-                                  onClick={() => handlePayBalance(tx)}
-                                  className="px-2 py-1 bg-emerald-600 text-white rounded text-xs font-bold"
-                                >
-                                  OK
-                                </button>
-                                <button
-                                  onClick={() => setPayingTxId(null)}
-                                  className="px-1.5 py-1 text-slate-400 hover:text-slate-700"
-                                >
-                                  ✕
-                                </button>
-                              </div>
+                            {pending <= 0 && !isClaimed && (
+                              <button
+                                onClick={() => setClaimTargetTx(tx)}
+                                className="px-3 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold transition-colors shadow-xs"
+                                title="Mark this Paid bill as Claimed"
+                              >
+                                Mark as Claimed
+                              </button>
                             )}
 
                             <button
@@ -492,6 +460,26 @@ export const VendorDetailScreen: React.FC<VendorDetailScreenProps> = ({
           </div>
         )}
       </div>
+
+      {/* Make Vendor Payment Modal */}
+      {paymentTargetTx && (
+        <MakePaymentModal
+          transaction={paymentTargetTx}
+          vendorName={vendor.name}
+          onClose={() => setPaymentTargetTx(null)}
+        />
+      )}
+
+      {/* Confirm Mark Vendor Bill as Claimed */}
+      {claimTargetTx && (
+        <ConfirmClaimModal
+          isOpen={true}
+          title="Mark Vendor Bill as Claimed?"
+          itemName={`${vendor.name} - ${claimTargetTx.material} (${formatCurrency(claimTargetTx.totalAmount)})`}
+          onConfirm={() => markVendorTransactionClaimed(claimTargetTx.id)}
+          onClose={() => setClaimTargetTx(null)}
+        />
+      )}
 
       {/* Delete Vendor Confirmation Modal */}
       {isDeletingVendor && (

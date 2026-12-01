@@ -15,7 +15,7 @@ import {
   Plus, 
   Trash2
 } from 'lucide-react';
-import { formatCurrency, formatCompactNumber, formatDate } from '@/lib/utils';
+import { formatCurrency, formatCompactNumber, formatDate, getVendorAmounts } from '@/lib/utils';
 
 interface ProjectDetailModalProps {
   project: Project;
@@ -317,6 +317,7 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                     <tbody className="divide-y divide-slate-100">
                       {vTransactions.map((vt) => {
                         const vendor = vendors.find((v) => v.id === vt.vendorId);
+                        const { isPaid, isClaimed, statusLabel } = getVendorAmounts(vt);
                         return (
                           <tr key={vt.id} className="hover:bg-slate-50">
                             <td className="py-2.5 px-3 font-semibold text-slate-800">{formatDate(vt.date)}</td>
@@ -332,13 +333,13 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                             </td>
                             <td className="py-2.5 px-3">
                               <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                                vt.paymentStatus === 'paid'
+                                isClaimed
+                                  ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                                  : isPaid
                                   ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                  : vt.paymentStatus === 'partial'
-                                  ? 'bg-amber-50 text-amber-900 border border-amber-200'
-                                  : 'bg-rose-50 text-rose-700 border border-rose-200'
+                                  : 'bg-amber-50 text-amber-900 border border-amber-200'
                               }`}>
-                                {vt.paymentStatus}
+                                {statusLabel}
                               </span>
                             </td>
                             <td className="py-2.5 px-3 text-right">

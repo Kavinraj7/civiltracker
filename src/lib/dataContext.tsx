@@ -1,31 +1,34 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode, useMemo } from 'react';
-import { 
-  Project, 
-  Vendor, 
-  VendorTransaction, 
-  ClientPayment, 
-  ProjectExpense, 
+import {
+  Project,
+  Vendor,
+  VendorTransaction,
+  VendorBillPayment,
+  BillPaymentEntry,
+  ClientPayment,
+  ProjectExpense,
   InternalTransaction,
   DailyWageEntry,
   AppUser,
   BillingPackage
 } from '@/types';
+import { getWageAmounts, getExpenseAmounts, roundMoney } from '@/lib/utils';
 import { initFirebase, getActiveFirebaseConfig, createFirebaseAuthUser } from '@/lib/firebase';
-import { 
-  signInWithEmailAndPassword, 
-  createUserWithEmailAndPassword, 
-  signOut as fbSignOut, 
+import {
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signOut as fbSignOut,
   onAuthStateChanged,
   User as FirebaseUser,
   getAuth
 } from 'firebase/auth';
-import { 
-  collection, 
-  doc, 
-  setDoc, 
-  deleteDoc, 
+import {
+  collection,
+  doc,
+  setDoc,
+  deleteDoc,
   onSnapshot,
   query,
   Firestore
@@ -36,10 +39,11 @@ interface DataContextType {
   currentUser: { email: string; uid: string; displayName?: string } | null;
   currentUserRole: 'Owner' | 'Incharge';
   authLoading: boolean;
+  dataLoading: boolean;
   login: (email: string, pass: string) => Promise<{ success: boolean; error?: string }>;
   register: (email: string, pass: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
-  
+
   // Firebase configuration status
   isFirebaseActive: boolean;
   firebaseError: string | null;
@@ -67,32 +71,65 @@ interface DataContextType {
   deleteVendor: (id: string) => Promise<void>;
 
   addVendorTransaction: (tx: Omit<VendorTransaction, 'id' | 'createdAt' | 'pendingAmount' | 'paymentStatus'> & { paidAmount?: number }) => Promise<string>;
-  updateVendorTransactionPayment: (id: string, additionalPaid: number) => Promise<void>;
+  updateVendorTransactionPayment: (
+    id: string,
+    additionalPaid: number,
+    options?: {
+      date?: string;
+      paymentMode?: 'Cash' | 'UPI' | 'Bank Transfer' | 'Cheque';
+      notes?: string;
+    }
+  ) => Promise<void>;
+  deleteVendorTransactionPayment: (txId: string, paymentId: string) => Promise<void>;
   markVendorTransactionPaid: (id: string) => Promise<void>;
+  markVendorTransactionClaimed: (id: string) => Promise<void>;
   deleteVendorTransaction: (id: string) => Promise<void>;
 
   addClientPayment: (pay: Omit<ClientPayment, 'id' | 'createdAt'>) => Promise<string>;
   deleteClientPayment: (id: string) => Promise<void>;
 
   addProjectExpense: (exp: Omit<ProjectExpense, 'id' | 'createdAt'>) => Promise<string>;
-  updateProjectExpenseStatus: (id: string, status: 'paid' | 'unpaid') => Promise<void>;
+  updateProjectExpenseStatus: (id: string, status: 'paid' | 'unpaid' | 'pending' | 'claimed' | 'completed') => Promise<void>;
+  updateProjectExpensePayment: (
+    id: string,
+    additionalPaid: number,
+    options?: {
+      date?: string;
+      paymentMode?: 'Cash' | 'UPI' | 'Bank Transfer' | 'Cheque';
+      notes?: string;
+    }
+  ) => Promise<void>;
+  deleteProjectExpensePayment: (expenseId: string, paymentId: string) => Promise<void>;
   markProjectExpensePaid: (id: string) => Promise<void>;
+  markProjectExpenseClaimed: (id: string) => Promise<void>;
   deleteProjectExpense: (id: string) => Promise<void>;
 
   addInternalTransaction: (tx: Omit<InternalTransaction, 'id' | 'createdAt'>) => Promise<string>;
   deleteInternalTransaction: (id: string) => Promise<void>;
 
   addDailyWageEntry: (w: Omit<DailyWageEntry, 'id' | 'createdAt'>) => Promise<string>;
-  updateDailyWageStatus: (id: string, status: 'paid' | 'pending', paymentMode?: string) => Promise<void>;
+  updateDailyWageStatus: (id: string, status: 'paid' | 'pending' | 'claimed' | 'completed', paymentMode?: string) => Promise<void>;
+  updateDailyWagePayment: (
+    id: string,
+    additionalPaid: number,
+    options?: {
+      date?: string;
+      paymentMode?: 'Cash' | 'UPI' | 'Bank Transfer' | 'Cheque';
+      notes?: string;
+    }
+  ) => Promise<void>;
+  deleteDailyWagePayment: (wageId: string, paymentId: string) => Promise<void>;
+  markDailyWageClaimed: (id: string) => Promise<void>;
   deleteDailyWageEntry: (id: string) => Promise<void>;
 
   addBillingPackage: (
     pkg: Omit<BillingPackage, 'id' | 'createdAt' | 'packageNumber' | 'status'> & {
       packageNumber?: string;
-      status?: 'unpaid' | 'paid';
+      status?: 'unpaid' | 'paid' | 'claimed';
     }
   ) => Promise<string>;
   markPackagePaid: (packageId: string, addClientIncome?: boolean) => Promise<void>;
+  markPackageClaimed: (packageId: string, addClientIncome?: boolean) => Promise<void>;
   deleteBillingPackage: (id: string) => Promise<void>;
 
   addAppUser: (u: Omit<AppUser, 'id' | 'createdAt'>, password?: string) => Promise<string>;
@@ -131,6 +168,38 @@ const STORAGE_KEYS = {
   PACKAGES: 'civil_packages_clean',
   LOCAL_USER: 'civil_local_user_clean',
 };
+
+function safeGetStorage(key: string): string | null {
+  try {
+    return typeof window !== 'undefined' ? localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeSetStorage(key: string, value: string): void {
+  try {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(key, value);
+    }
+  } catch (err) {
+    console.warn(`LocalStorage write skipped for ${key}:`, err);
+  }
+}
+
+function safeRemoveStorage(key: string): void {
+  try {
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage access errors in restricted/private environments
+  }
+}
+
+function genId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+}
 
 /**
  * Strips all `undefined` fields recursively before sending objects to Firestore.
@@ -174,6 +243,7 @@ function upsertItem<T extends { id: string }>(list: T[], newItem: T): T[] {
 export function DataProvider({ children }: { children: ReactNode }) {
   const [currentUser, setCurrentUser] = useState<{ email: string; uid: string; displayName?: string } | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [dataLoading, setDataLoading] = useState(false);
   const [isFirebaseActive, setIsFirebaseActive] = useState(false);
   const [firebaseError, setFirebaseError] = useState<string | null>(null);
 
@@ -191,10 +261,16 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // Refs to hold current unsubscription handlers to prevent duplicate listeners
   const authUnsubRef = useRef<(() => void) | null>(null);
   const firestoreUnsubRef = useRef<(() => void) | null>(null);
+  const syncTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeFirestoreUidRef = useRef<string | null>(null);
   const initialLoadedRef = useRef(false);
 
   // Stop real-time firestore listeners
   const stopFirestoreListeners = () => {
+    if (syncTimeoutRef.current) {
+      clearTimeout(syncTimeoutRef.current);
+      syncTimeoutRef.current = null;
+    }
     if (firestoreUnsubRef.current) {
       try {
         firestoreUnsubRef.current();
@@ -203,11 +279,49 @@ export function DataProvider({ children }: { children: ReactNode }) {
       }
       firestoreUnsubRef.current = null;
     }
+    activeFirestoreUidRef.current = null;
   };
 
   // Start real-time Firestore listeners for collections
-  const startFirestoreListeners = (db: Firestore) => {
+  const startFirestoreListeners = (db: Firestore, uid?: string) => {
+    if (uid && activeFirestoreUidRef.current === uid && firestoreUnsubRef.current) {
+      return;
+    }
     stopFirestoreListeners();
+    activeFirestoreUidRef.current = uid || 'active';
+    setDataLoading(true);
+    setFirebaseError(null);
+
+    const syncedCollections = new Set<string>();
+    const totalCollections = 9;
+    const markCollectionSettled = (name: string) => {
+      syncedCollections.add(name);
+      if (syncedCollections.size >= totalCollections) {
+        setDataLoading(false);
+        initialLoadedRef.current = true;
+        if (syncTimeoutRef.current) {
+          clearTimeout(syncTimeoutRef.current);
+          syncTimeoutRef.current = null;
+        }
+      }
+    };
+
+    const handleListenerError = (name: string, err: any) => {
+      console.warn(`${name} snapshot listener error:`, err?.message || err);
+      const code = err?.code || '';
+      if (code === 'permission-denied') {
+        setFirebaseError('Permission denied loading one or more collections. Please verify Firestore rules or account access.');
+      } else {
+        setFirebaseError((prev) => prev || `Cloud sync error (${name}): ${err?.message || 'Unable to load live data'}`);
+      }
+      markCollectionSettled(name);
+    };
+
+    // Safety fallback so slow/offline networks never leave the portal stuck on loading screen
+    syncTimeoutRef.current = setTimeout(() => {
+      setDataLoading(false);
+      initialLoadedRef.current = true;
+    }, 5000);
 
     try {
       // Projects Listener
@@ -216,10 +330,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         snap.forEach((d) => map.set(d.id, { ...d.data(), id: d.id } as Project));
         const list = Array.from(map.values()).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
         setAllProjects(list);
-        initialLoadedRef.current = true;
-      }, (err) => {
-        console.warn('Projects snapshot listener error:', err.message);
-      });
+        markCollectionSettled('projects');
+      }, (err) => handleListenerError('projects', err));
 
       // Vendors Listener
       const unsubVendors = onSnapshot(query(collection(db, 'vendors')), (snap) => {
@@ -227,10 +339,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         snap.forEach((d) => map.set(d.id, { ...d.data(), id: d.id } as Vendor));
         const list = Array.from(map.values()).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
         setVendors(list);
-        initialLoadedRef.current = true;
-      }, (err) => {
-        console.warn('Vendors snapshot listener error:', err.message);
-      });
+        markCollectionSettled('vendors');
+      }, (err) => handleListenerError('vendors', err));
 
       // Vendor Transactions Listener
       const unsubVtx = onSnapshot(query(collection(db, 'vendor_transactions')), (snap) => {
@@ -238,10 +348,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         snap.forEach((d) => map.set(d.id, { ...d.data(), id: d.id } as VendorTransaction));
         const list = Array.from(map.values()).sort((a, b) => (b.date || b.createdAt || '').localeCompare(a.date || a.createdAt || ''));
         setVendorTransactions(list);
-        initialLoadedRef.current = true;
-      }, (err) => {
-        console.warn('Vendor tx snapshot listener error:', err.message);
-      });
+        markCollectionSettled('vendor_transactions');
+      }, (err) => handleListenerError('vendor_transactions', err));
 
       // Client Payments Listener
       const unsubCp = onSnapshot(query(collection(db, 'client_payments')), (snap) => {
@@ -249,10 +357,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         snap.forEach((d) => map.set(d.id, { ...d.data(), id: d.id } as ClientPayment));
         const list = Array.from(map.values()).sort((a, b) => (b.date || b.createdAt || '').localeCompare(a.date || a.createdAt || ''));
         setClientPayments(list);
-        initialLoadedRef.current = true;
-      }, (err) => {
-        console.warn('Client payments snapshot listener error:', err.message);
-      });
+        markCollectionSettled('client_payments');
+      }, (err) => handleListenerError('client_payments', err));
 
       // Project Expenses Listener
       const unsubPe = onSnapshot(query(collection(db, 'project_expenses')), (snap) => {
@@ -260,10 +366,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         snap.forEach((d) => map.set(d.id, { ...d.data(), id: d.id } as ProjectExpense));
         const list = Array.from(map.values()).sort((a, b) => (b.date || b.createdAt || '').localeCompare(a.date || a.createdAt || ''));
         setProjectExpenses(list);
-        initialLoadedRef.current = true;
-      }, (err) => {
-        console.warn('Project expenses snapshot listener error:', err.message);
-      });
+        markCollectionSettled('project_expenses');
+      }, (err) => handleListenerError('project_expenses', err));
 
       // Internal Transactions Listener
       const unsubItx = onSnapshot(query(collection(db, 'internal_transactions')), (snap) => {
@@ -271,10 +375,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         snap.forEach((d) => map.set(d.id, { ...d.data(), id: d.id } as InternalTransaction));
         const list = Array.from(map.values()).sort((a, b) => (b.date || b.createdAt || '').localeCompare(a.date || a.createdAt || ''));
         setInternalTransactions(list);
-        initialLoadedRef.current = true;
-      }, (err) => {
-        console.warn('Internal tx snapshot listener error:', err.message);
-      });
+        markCollectionSettled('internal_transactions');
+      }, (err) => handleListenerError('internal_transactions', err));
 
       // Daily Wages Listener
       const unsubDw = onSnapshot(query(collection(db, 'daily_wages')), (snap) => {
@@ -282,10 +384,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         snap.forEach((d) => map.set(d.id, { ...d.data(), id: d.id } as DailyWageEntry));
         const list = Array.from(map.values()).sort((a, b) => (b.date || b.createdAt || '').localeCompare(a.date || a.createdAt || ''));
         setDailyWages(list);
-        initialLoadedRef.current = true;
-      }, (err) => {
-        console.warn('Daily wages snapshot listener error:', err.message);
-      });
+        markCollectionSettled('daily_wages');
+      }, (err) => handleListenerError('daily_wages', err));
 
       // App Users Listener
       const unsubUsers = onSnapshot(query(collection(db, 'app_users')), (snap) => {
@@ -293,10 +393,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         snap.forEach((d) => map.set(d.id, { ...d.data(), id: d.id } as AppUser));
         const list = Array.from(map.values()).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
         setAppUsers(list);
-        initialLoadedRef.current = true;
-      }, (err) => {
-        console.warn('App users snapshot listener error:', err.message);
-      });
+        markCollectionSettled('app_users');
+      }, (err) => handleListenerError('app_users', err));
 
       // Packages Listener
       const unsubPkgs = onSnapshot(query(collection(db, 'packages')), (snap) => {
@@ -304,10 +402,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         snap.forEach((d) => map.set(d.id, { ...d.data(), id: d.id } as BillingPackage));
         const list = Array.from(map.values()).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
         setPackages(list);
-        initialLoadedRef.current = true;
-      }, (err) => {
-        console.warn('Packages snapshot listener error:', err.message);
-      });
+        markCollectionSettled('packages');
+      }, (err) => handleListenerError('packages', err));
 
       firestoreUnsubRef.current = () => {
         unsubProjects();
@@ -320,30 +416,32 @@ export function DataProvider({ children }: { children: ReactNode }) {
         unsubUsers();
         unsubPkgs();
       };
-    } catch (err) {
+    } catch (err: any) {
       console.warn('Failed to start Firestore listeners:', err);
+      setFirebaseError(err?.message || 'Failed to connect to cloud database.');
+      setDataLoading(false);
     }
   };
 
   // Function to load from LocalStorage
   const loadFromLocalStorage = () => {
     try {
-      localStorage.removeItem('civil_projects_v1');
-      localStorage.removeItem('civil_vendors_v1');
-      localStorage.removeItem('civil_vendor_tx_v1');
-      localStorage.removeItem('civil_client_pay_v1');
-      localStorage.removeItem('civil_project_exp_v1');
-      localStorage.removeItem('civil_internal_tx_v1');
+      safeRemoveStorage('civil_projects_v1');
+      safeRemoveStorage('civil_vendors_v1');
+      safeRemoveStorage('civil_vendor_tx_v1');
+      safeRemoveStorage('civil_client_pay_v1');
+      safeRemoveStorage('civil_project_exp_v1');
+      safeRemoveStorage('civil_internal_tx_v1');
 
-      const p = localStorage.getItem(STORAGE_KEYS.PROJECTS);
-      const v = localStorage.getItem(STORAGE_KEYS.VENDORS);
-      const vtx = localStorage.getItem(STORAGE_KEYS.VENDOR_TX);
-      const cp = localStorage.getItem(STORAGE_KEYS.CLIENT_PAY);
-      const pe = localStorage.getItem(STORAGE_KEYS.PROJECT_EXP);
-      const itx = localStorage.getItem(STORAGE_KEYS.INTERNAL_TX);
-      const dw = localStorage.getItem(STORAGE_KEYS.DAILY_WAGES);
-      const us = localStorage.getItem(STORAGE_KEYS.APP_USERS);
-      const pk = localStorage.getItem(STORAGE_KEYS.PACKAGES);
+      const p = safeGetStorage(STORAGE_KEYS.PROJECTS);
+      const v = safeGetStorage(STORAGE_KEYS.VENDORS);
+      const vtx = safeGetStorage(STORAGE_KEYS.VENDOR_TX);
+      const cp = safeGetStorage(STORAGE_KEYS.CLIENT_PAY);
+      const pe = safeGetStorage(STORAGE_KEYS.PROJECT_EXP);
+      const itx = safeGetStorage(STORAGE_KEYS.INTERNAL_TX);
+      const dw = safeGetStorage(STORAGE_KEYS.DAILY_WAGES);
+      const us = safeGetStorage(STORAGE_KEYS.APP_USERS);
+      const pk = safeGetStorage(STORAGE_KEYS.PACKAGES);
 
       setAllProjects(p ? JSON.parse(p) : []);
       setVendors(v ? JSON.parse(v) : []);
@@ -397,11 +495,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
             uid: fbUser.uid,
             displayName: fbUser.displayName || fbUser.email.split('@')[0],
           });
-          // Authenticated: start real-time Firestore listeners immediately
-          startFirestoreListeners(db);
+          // Authenticated: start real-time Firestore listeners once per user session
+          startFirestoreListeners(db, fbUser.uid);
         } else {
           setCurrentUser(null);
           stopFirestoreListeners();
+          setDataLoading(false);
         }
         setAuthLoading(false);
       });
@@ -414,10 +513,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
     } else {
       // Firebase not configured: fallback to local storage
       setIsFirebaseActive(false);
+      setDataLoading(false);
       loadFromLocalStorage();
 
       // Check local user session
-      const savedUser = localStorage.getItem(STORAGE_KEYS.LOCAL_USER);
+      const savedUser = safeGetStorage(STORAGE_KEYS.LOCAL_USER);
       if (savedUser) {
         try {
           setCurrentUser(JSON.parse(savedUser));
@@ -426,7 +526,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         }
       }
       setAuthLoading(false);
-      return () => {};
+      return () => { };
     }
   };
 
@@ -444,39 +544,39 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // Sync to local storage only after initial load is complete
   useEffect(() => {
     if (!initialLoadedRef.current) return;
-    localStorage.setItem(STORAGE_KEYS.PROJECTS, JSON.stringify(allProjects));
+    safeSetStorage(STORAGE_KEYS.PROJECTS, JSON.stringify(allProjects));
   }, [allProjects]);
   useEffect(() => {
     if (!initialLoadedRef.current) return;
-    localStorage.setItem(STORAGE_KEYS.VENDORS, JSON.stringify(vendors));
+    safeSetStorage(STORAGE_KEYS.VENDORS, JSON.stringify(vendors));
   }, [vendors]);
   useEffect(() => {
     if (!initialLoadedRef.current) return;
-    localStorage.setItem(STORAGE_KEYS.VENDOR_TX, JSON.stringify(vendorTransactions));
+    safeSetStorage(STORAGE_KEYS.VENDOR_TX, JSON.stringify(vendorTransactions));
   }, [vendorTransactions]);
   useEffect(() => {
     if (!initialLoadedRef.current) return;
-    localStorage.setItem(STORAGE_KEYS.CLIENT_PAY, JSON.stringify(clientPayments));
+    safeSetStorage(STORAGE_KEYS.CLIENT_PAY, JSON.stringify(clientPayments));
   }, [clientPayments]);
   useEffect(() => {
     if (!initialLoadedRef.current) return;
-    localStorage.setItem(STORAGE_KEYS.PROJECT_EXP, JSON.stringify(projectExpenses));
+    safeSetStorage(STORAGE_KEYS.PROJECT_EXP, JSON.stringify(projectExpenses));
   }, [projectExpenses]);
   useEffect(() => {
     if (!initialLoadedRef.current) return;
-    localStorage.setItem(STORAGE_KEYS.INTERNAL_TX, JSON.stringify(internalTransactions));
+    safeSetStorage(STORAGE_KEYS.INTERNAL_TX, JSON.stringify(internalTransactions));
   }, [internalTransactions]);
   useEffect(() => {
     if (!initialLoadedRef.current) return;
-    localStorage.setItem(STORAGE_KEYS.DAILY_WAGES, JSON.stringify(dailyWages));
+    safeSetStorage(STORAGE_KEYS.DAILY_WAGES, JSON.stringify(dailyWages));
   }, [dailyWages]);
   useEffect(() => {
     if (!initialLoadedRef.current) return;
-    localStorage.setItem(STORAGE_KEYS.APP_USERS, JSON.stringify(appUsers));
+    safeSetStorage(STORAGE_KEYS.APP_USERS, JSON.stringify(appUsers));
   }, [appUsers]);
   useEffect(() => {
     if (!initialLoadedRef.current) return;
-    localStorage.setItem(STORAGE_KEYS.PACKAGES, JSON.stringify(packages));
+    safeSetStorage(STORAGE_KEYS.PACKAGES, JSON.stringify(packages));
   }, [packages]);
 
   // Determine current user role: 'Owner' or 'Incharge'
@@ -555,7 +655,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
           uid: cred.user.uid,
           displayName: cred.user.displayName || email.split('@')[0],
         });
-        startFirestoreListeners(db);
+        startFirestoreListeners(db, cred.user.uid);
         return { success: true };
       } catch (err: any) {
         console.error('Firebase Login failed:', err);
@@ -570,7 +670,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
           displayName: email.split('@')[0].toUpperCase(),
         };
         setCurrentUser(mockUser);
-        localStorage.setItem(STORAGE_KEYS.LOCAL_USER, JSON.stringify(mockUser));
+        safeSetStorage(STORAGE_KEYS.LOCAL_USER, JSON.stringify(mockUser));
         return { success: true };
       }
       return { success: false, error: 'Email and password required' };
@@ -602,7 +702,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
           uid: cred.user.uid,
           displayName: cred.user.displayName || email.split('@')[0],
         });
-        startFirestoreListeners(db);
+        startFirestoreListeners(db, cred.user.uid);
         return { success: true };
       } catch (err: any) {
         return { success: false, error: err.message || 'Registration failed' };
@@ -629,7 +729,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         displayName: email.split('@')[0].toUpperCase(),
       };
       setCurrentUser(mockUser);
-      localStorage.setItem(STORAGE_KEYS.LOCAL_USER, JSON.stringify(mockUser));
+      safeSetStorage(STORAGE_KEYS.LOCAL_USER, JSON.stringify(mockUser));
       return { success: true };
     }
   };
@@ -638,10 +738,22 @@ export function DataProvider({ children }: { children: ReactNode }) {
     const { auth, isConfigured } = initFirebase();
     if (isConfigured && auth) {
       await fbSignOut(auth);
+      setAllProjects([]);
+      setVendors([]);
+      setVendorTransactions([]);
+      setClientPayments([]);
+      setProjectExpenses([]);
+      setInternalTransactions([]);
+      setDailyWages([]);
+      setAppUsers([]);
+      setPackages([]);
+      initialLoadedRef.current = false;
     }
     stopFirestoreListeners();
+    setDataLoading(false);
+    setFirebaseError(null);
     setCurrentUser(null);
-    localStorage.removeItem(STORAGE_KEYS.LOCAL_USER);
+    safeRemoveStorage(STORAGE_KEYS.LOCAL_USER);
   };
 
   // Projects CRUD (Instant optimistic UI update + background Firestore sync)
@@ -701,11 +813,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
       try {
         await deleteDoc(doc(db, 'projects', id));
         await Promise.all([
-          ...matchingCPs.map((cp) => deleteDoc(doc(db, 'client_payments', cp.id)).catch(() => {})),
-          ...matchingVTs.map((vt) => deleteDoc(doc(db, 'vendor_transactions', vt.id)).catch(() => {})),
-          ...matchingDWs.map((dw) => deleteDoc(doc(db, 'daily_wages', dw.id)).catch(() => {})),
-          ...matchingPEs.map((pe) => deleteDoc(doc(db, 'project_expenses', pe.id)).catch(() => {})),
-          ...matchingITs.map((it) => deleteDoc(doc(db, 'internal_transactions', it.id)).catch(() => {})),
+          ...matchingCPs.map((cp) => deleteDoc(doc(db, 'client_payments', cp.id)).catch(() => { })),
+          ...matchingVTs.map((vt) => deleteDoc(doc(db, 'vendor_transactions', vt.id)).catch(() => { })),
+          ...matchingDWs.map((dw) => deleteDoc(doc(db, 'daily_wages', dw.id)).catch(() => { })),
+          ...matchingPEs.map((pe) => deleteDoc(doc(db, 'project_expenses', pe.id)).catch(() => { })),
+          ...matchingITs.map((it) => deleteDoc(doc(db, 'internal_transactions', it.id)).catch(() => { })),
         ]);
       } catch (err) {
         console.error('Error cascade deleting project records:', err);
@@ -760,7 +872,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       try {
         await deleteDoc(doc(db, 'vendors', id));
         await Promise.all(
-          matchingVTs.map((vt) => deleteDoc(doc(db, 'vendor_transactions', vt.id)).catch(() => {}))
+          matchingVTs.map((vt) => deleteDoc(doc(db, 'vendor_transactions', vt.id)).catch(() => { }))
         );
       } catch (err) {
         console.error('Error cascade deleting vendor records:', err);
@@ -768,21 +880,141 @@ export function DataProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  // Shared payment history helpers across Vendor Bills, Daily Wages & Direct Expenses
+  const getNormalizedPaymentHistory = (params: {
+    id: string;
+    paidAmount: number;
+    payments?: BillPaymentEntry[];
+    date: string;
+    paymentMode?: 'Cash' | 'UPI' | 'Bank Transfer' | 'Cheque';
+    settledPackageId?: string;
+    settledPackageNumber?: string;
+    createdAt?: string;
+  }): BillPaymentEntry[] => {
+    if (params.payments && params.payments.length > 0) {
+      return [...params.payments];
+    }
+    if (params.paidAmount > 0) {
+      return [
+        {
+          id: `pay-legacy-${params.id}`,
+          amount: params.paidAmount,
+          date: params.date || new Date().toISOString().split('T')[0],
+          paymentMode: params.paymentMode || 'Bank Transfer',
+          notes: 'Previous recorded payment',
+          source: params.settledPackageId ? 'package' : 'direct',
+          packageId: params.settledPackageId,
+          packageNumber: params.settledPackageNumber,
+          createdAt: params.createdAt || new Date().toISOString(),
+        },
+      ];
+    }
+    return [];
+  };
+
+  const getExistingPaymentHistory = (target: VendorTransaction): VendorBillPayment[] =>
+    getNormalizedPaymentHistory({
+      id: target.id,
+      paidAmount: Number(target.paidAmount) || 0,
+      payments: target.payments,
+      date: target.date,
+      settledPackageId: target.settledPackageId,
+      settledPackageNumber: target.settledPackageNumber,
+      createdAt: target.createdAt,
+    });
+
+  const buildAddedPaymentResult = (params: {
+    total: number;
+    currentPaid: number;
+    currentPending: number;
+    existingHistory: BillPaymentEntry[];
+    additionalPaid: number;
+    options?: {
+      date?: string;
+      paymentMode?: 'Cash' | 'UPI' | 'Bank Transfer' | 'Cheque';
+      notes?: string;
+    };
+    defaultNotes: string;
+    defaultMode?: 'Cash' | 'UPI' | 'Bank Transfer' | 'Cheque';
+  }) => {
+    const amount = roundMoney(params.additionalPaid);
+    const needed = Math.max(0, roundMoney(params.currentPending));
+    if (amount <= 0) {
+      throw new Error('Please enter a payment amount greater than ₹0.');
+    }
+    if (amount > needed) {
+      throw new Error(`Only ₹${needed} is the needed amount to be paid.`);
+    }
+
+    const newPaid = Math.min(params.total, roundMoney(params.currentPaid + amount));
+    const newPending = Math.max(0, roundMoney(params.total - newPaid));
+    const isCompleted = newPending <= 0;
+    const nowIso = new Date().toISOString();
+
+    const paymentEntry: BillPaymentEntry = {
+      id: `pay-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      amount,
+      date: params.options?.date || nowIso.split('T')[0],
+      paymentMode: params.options?.paymentMode || params.defaultMode || 'Bank Transfer',
+      notes: params.options?.notes?.trim() || params.defaultNotes,
+      source: 'direct',
+      createdAt: nowIso,
+    };
+
+    return {
+      paidAmount: newPaid,
+      pendingAmount: newPending,
+      isCompleted,
+      payments: [...params.existingHistory, paymentEntry],
+      paidDate: paymentEntry.date,
+      paymentMode: paymentEntry.paymentMode,
+    };
+  };
+
+  const buildDeletedPaymentResult = (params: {
+    total: number;
+    existingHistory: BillPaymentEntry[];
+    paymentId: string;
+  }) => {
+    const updatedPayments = params.existingHistory.filter((p) => p.id !== params.paymentId);
+    const newPaid = Math.min(
+      params.total,
+      roundMoney(updatedPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0))
+    );
+    const newPending = Math.max(0, roundMoney(params.total - newPaid));
+    return {
+      paidAmount: newPaid,
+      pendingAmount: newPending,
+      isCompleted: newPending <= 0,
+      payments: updatedPayments,
+    };
+  };
+
   // Vendor Transactions CRUD (Instant optimistic UI update + background Firestore sync)
   const addVendorTransaction = async (
     txData: Omit<VendorTransaction, 'id' | 'createdAt' | 'pendingAmount' | 'paymentStatus'> & { paidAmount?: number }
   ): Promise<string> => {
     const id = 'vtx-' + Date.now();
-    const totalAmount = Number(txData.totalAmount) || 0;
-    const paidAmount = Number(txData.paidAmount) || 0;
-    const pendingAmount = Math.max(0, totalAmount - paidAmount);
-    
-    let paymentStatus: 'paid' | 'partial' | 'unpaid' = 'unpaid';
-    if (pendingAmount <= 0) {
-      paymentStatus = 'paid';
-    } else if (paidAmount > 0) {
-      paymentStatus = 'partial';
-    }
+    const totalAmount = Math.round((Number(txData.totalAmount) || 0) * 100) / 100;
+    const paidAmount = Math.min(totalAmount, Math.max(0, Math.round((Number(txData.paidAmount) || 0) * 100) / 100));
+    const pendingAmount = Math.max(0, Math.round((totalAmount - paidAmount) * 100) / 100);
+    const paymentStatus: 'paid' | 'pending' = pendingAmount <= 0 ? 'paid' : 'pending';
+    const nowIso = new Date().toISOString();
+
+    const initialPayments: VendorBillPayment[] =
+      paidAmount > 0
+        ? [
+          {
+            id: 'vpay-' + Date.now(),
+            amount: paidAmount,
+            date: txData.date || nowIso.split('T')[0],
+            paymentMode: 'Bank Transfer',
+            notes: 'Initial payment with bill',
+            source: 'direct',
+            createdAt: nowIso,
+          },
+        ]
+        : [];
 
     const newTx: VendorTransaction = {
       ...txData,
@@ -791,7 +1023,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       paidAmount,
       pendingAmount,
       paymentStatus,
-      createdAt: new Date().toISOString(),
+      payments: initialPayments,
+      createdAt: nowIso,
     };
 
     setVendorTransactions((prev) => upsertItem(prev, newTx));
@@ -803,19 +1036,49 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return id;
   };
 
-  const updateVendorTransactionPayment = async (id: string, additionalPaid: number) => {
+  const updateVendorTransactionPayment = async (
+    id: string,
+    additionalPaid: number,
+    options?: {
+      date?: string;
+      paymentMode?: 'Cash' | 'UPI' | 'Bank Transfer' | 'Cheque';
+      notes?: string;
+    }
+  ) => {
     const target = vendorTransactions.find((t) => t.id === id);
     if (!target) return;
 
-    const newPaid = Math.min(target.totalAmount, target.paidAmount + additionalPaid);
-    const newPending = Math.max(0, target.totalAmount - newPaid);
-    const newStatus: 'paid' | 'partial' | 'unpaid' =
-      newPending === 0 ? 'paid' : newPaid > 0 ? 'partial' : 'unpaid';
+    const amount = Math.round((Number(additionalPaid) || 0) * 100) / 100;
+    const needed = Math.max(0, Math.round((Number(target.pendingAmount) || 0) * 100) / 100);
+    if (amount <= 0) {
+      throw new Error('Please enter a payment amount greater than ₹0.');
+    }
+    if (amount > needed) {
+      throw new Error(`Only ₹${needed} is the needed amount to be paid.`);
+    }
 
-    const updates = {
+    const newPaid = Math.min(target.totalAmount, Math.round((target.paidAmount + amount) * 100) / 100);
+    const newPending = Math.max(0, Math.round((target.totalAmount - newPaid) * 100) / 100);
+    const newStatus: 'paid' | 'pending' = newPending <= 0 ? 'paid' : 'pending';
+    const nowIso = new Date().toISOString();
+
+    const paymentEntry: VendorBillPayment = {
+      id: `vpay-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      amount,
+      date: options?.date || nowIso.split('T')[0],
+      paymentMode: options?.paymentMode || 'Bank Transfer',
+      notes: options?.notes?.trim() || 'Vendor bill payment',
+      source: 'direct',
+      createdAt: nowIso,
+    };
+
+    const updatedPayments = [...getExistingPaymentHistory(target), paymentEntry];
+
+    const updates: Partial<VendorTransaction> = {
       paidAmount: newPaid,
       pendingAmount: newPending,
       paymentStatus: newStatus,
+      payments: updatedPayments,
     };
 
     setVendorTransactions((prev) =>
@@ -828,20 +1091,72 @@ export function DataProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const deleteVendorTransactionPayment = async (txId: string, paymentId: string) => {
+    const target = vendorTransactions.find((t) => t.id === txId);
+    if (!target) return;
+
+    const existing = getExistingPaymentHistory(target);
+    const updatedPayments = existing.filter((p) => p.id !== paymentId);
+    const newPaid = Math.min(
+      target.totalAmount,
+      Math.round(updatedPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0) * 100) / 100
+    );
+    const newPending = Math.max(0, Math.round((target.totalAmount - newPaid) * 100) / 100);
+    const newStatus: 'paid' | 'pending' = newPending <= 0 ? 'paid' : 'pending';
+
+    const updates: Partial<VendorTransaction> = {
+      paidAmount: newPaid,
+      pendingAmount: newPending,
+      paymentStatus: newStatus,
+      payments: updatedPayments,
+    };
+
+    setVendorTransactions((prev) =>
+      prev.map((t) => (t.id === txId ? { ...t, ...updates } : t))
+    );
+
+    const { db, isConfigured } = initFirebase();
+    if (isConfigured && db) {
+      await setDoc(doc(db, 'vendor_transactions', txId), cleanForFirestore(updates), { merge: true });
+    }
+  };
+
   const markVendorTransactionPaid = async (id: string) => {
     const target = vendorTransactions.find((t) => t.id === id);
     if (!target) return;
-
+    const remaining = Math.max(0, Math.round((target.totalAmount - target.paidAmount) * 100) / 100);
+    if (remaining > 0) {
+      await updateVendorTransactionPayment(id, remaining);
+      return;
+    }
     const updates = {
       paidAmount: target.totalAmount,
       pendingAmount: 0,
       paymentStatus: 'paid' as const,
     };
-
     setVendorTransactions((prev) =>
       prev.map((t) => (t.id === id ? { ...t, ...updates } : t))
     );
+    const { db, isConfigured } = initFirebase();
+    if (isConfigured && db) {
+      await setDoc(doc(db, 'vendor_transactions', id), cleanForFirestore(updates), { merge: true });
+    }
+  };
 
+  const markVendorTransactionClaimed = async (id: string) => {
+    const target = vendorTransactions.find((t) => t.id === id);
+    if (!target) return;
+    const nowIso = new Date().toISOString();
+    const updates: Partial<VendorTransaction> = {
+      paidAmount: target.totalAmount,
+      pendingAmount: 0,
+      paymentStatus: 'claimed',
+      claimedAt: nowIso,
+      payments: getExistingPaymentHistory(target),
+    };
+    setVendorTransactions((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, ...updates } : t))
+    );
     const { db, isConfigured } = initFirebase();
     if (isConfigured && db) {
       await setDoc(doc(db, 'vendor_transactions', id), cleanForFirestore(updates), { merge: true });
@@ -888,12 +1203,42 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // Project Direct Expenses CRUD (Instant optimistic UI update + background Firestore sync)
   const addProjectExpense = async (expData: Omit<ProjectExpense, 'id' | 'createdAt'>): Promise<string> => {
     const id = 'exp-' + Date.now();
+    const nowIso = new Date().toISOString();
+    const total = Math.max(0, roundMoney(expData.amount));
+    const isInitiallyPaid = expData.status === 'paid' || expData.status === 'completed';
+    const paidAmount =
+      expData.paidAmount !== undefined
+        ? Math.min(total, Math.max(0, roundMoney(expData.paidAmount)))
+        : isInitiallyPaid
+          ? total
+          : 0;
+    const pendingAmount = Math.max(0, roundMoney(total - paidAmount));
+    const status: 'paid' | 'pending' = pendingAmount <= 0 ? 'paid' : 'pending';
+    const initialPayments: BillPaymentEntry[] =
+      paidAmount > 0
+        ? [
+          {
+            id: 'pay-' + Date.now(),
+            amount: paidAmount,
+            date: expData.paidDate || expData.date || nowIso.split('T')[0],
+            paymentMode: expData.paymentMode || 'Cash',
+            notes: expData.notes || 'Initial direct expense payment',
+            source: 'direct',
+            createdAt: nowIso,
+          },
+        ]
+        : [];
+
     const newExpense: ProjectExpense = {
       ...expData,
       id,
-      amount: Number(expData.amount) || 0,
-      status: expData.status || 'unpaid',
-      createdAt: new Date().toISOString(),
+      amount: total,
+      paidAmount,
+      pendingAmount,
+      status,
+      payments: initialPayments,
+      paidDate: status === 'paid' ? expData.paidDate || expData.date || nowIso.split('T')[0] : undefined,
+      createdAt: nowIso,
     };
 
     setProjectExpenses((prev) => upsertItem(prev, newExpense));
@@ -905,10 +1250,117 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return id;
   };
 
-  const updateProjectExpenseStatus = async (id: string, status: 'paid' | 'unpaid') => {
+  const updateProjectExpensePayment = async (
+    id: string,
+    additionalPaid: number,
+    options?: {
+      date?: string;
+      paymentMode?: 'Cash' | 'UPI' | 'Bank Transfer' | 'Cheque';
+      notes?: string;
+    }
+  ) => {
+    const target = projectExpenses.find((e) => e.id === id);
+    if (!target) return;
+
+    const { total, paid, pending } = getExpenseAmounts(target);
+    const history = getNormalizedPaymentHistory({
+      id: target.id,
+      paidAmount: paid,
+      payments: target.payments,
+      date: target.paidDate || target.date,
+      paymentMode: target.paymentMode,
+      settledPackageId: target.settledPackageId,
+      settledPackageNumber: target.settledPackageNumber,
+      createdAt: target.createdAt,
+    });
+
+    const result = buildAddedPaymentResult({
+      total,
+      currentPaid: paid,
+      currentPending: pending,
+      existingHistory: history,
+      additionalPaid,
+      options,
+      defaultNotes: `Direct expense payment (${target.category})`,
+      defaultMode: target.paymentMode || 'Cash',
+    });
+
     const updates: Partial<ProjectExpense> = {
-      status,
-      paidDate: status === 'paid' ? new Date().toISOString().split('T')[0] : undefined,
+      paidAmount: result.paidAmount,
+      pendingAmount: result.pendingAmount,
+      status: result.isCompleted ? 'paid' : 'pending',
+      payments: result.payments,
+      paidDate: result.paidDate,
+      paymentMode: result.paymentMode || target.paymentMode,
+    };
+
+    setProjectExpenses((prev) =>
+      prev.map((e) => (e.id === id ? { ...e, ...updates } : e))
+    );
+
+    const { db, isConfigured } = initFirebase();
+    if (isConfigured && db) {
+      await setDoc(doc(db, 'project_expenses', id), cleanForFirestore(updates), { merge: true });
+    }
+  };
+
+  const deleteProjectExpensePayment = async (expenseId: string, paymentId: string) => {
+    const target = projectExpenses.find((e) => e.id === expenseId);
+    if (!target) return;
+
+    const { total, paid } = getExpenseAmounts(target);
+    const history = getNormalizedPaymentHistory({
+      id: target.id,
+      paidAmount: paid,
+      payments: target.payments,
+      date: target.paidDate || target.date,
+      paymentMode: target.paymentMode,
+      settledPackageId: target.settledPackageId,
+      settledPackageNumber: target.settledPackageNumber,
+      createdAt: target.createdAt,
+    });
+
+    const result = buildDeletedPaymentResult({
+      total,
+      existingHistory: history,
+      paymentId,
+    });
+
+    const updates: Partial<ProjectExpense> = {
+      paidAmount: result.paidAmount,
+      pendingAmount: result.pendingAmount,
+      status: result.isCompleted ? 'paid' : 'pending',
+      payments: result.payments,
+    };
+
+    setProjectExpenses((prev) =>
+      prev.map((e) => (e.id === expenseId ? { ...e, ...updates } : e))
+    );
+
+    const { db, isConfigured } = initFirebase();
+    if (isConfigured && db) {
+      await setDoc(doc(db, 'project_expenses', expenseId), cleanForFirestore(updates), { merge: true });
+    }
+  };
+
+  const updateProjectExpenseStatus = async (id: string, status: 'paid' | 'unpaid' | 'pending' | 'claimed' | 'completed') => {
+    const target = projectExpenses.find((e) => e.id === id);
+    if (!target) return;
+
+    if (status === 'paid' || status === 'completed') {
+      const { pending } = getExpenseAmounts(target);
+      if (pending > 0) {
+        await updateProjectExpensePayment(id, pending);
+        return;
+      }
+    }
+
+    const nextStatus: 'paid' | 'pending' | 'claimed' =
+      status === 'claimed' ? 'claimed' : status === 'paid' || status === 'completed' ? 'paid' : 'pending';
+    const updates: Partial<ProjectExpense> = {
+      status: nextStatus,
+      paidDate: nextStatus === 'paid' || nextStatus === 'claimed' ? target.paidDate || new Date().toISOString().split('T')[0] : undefined,
+      ...(nextStatus === 'claimed' ? { claimedAt: new Date().toISOString() } : {}),
     };
 
     setProjectExpenses((prev) =>
@@ -923,6 +1375,36 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const markProjectExpensePaid = async (id: string) => {
     await updateProjectExpenseStatus(id, 'paid');
+  };
+
+  const markProjectExpenseClaimed = async (id: string) => {
+    const target = projectExpenses.find((e) => e.id === id);
+    if (!target) return;
+    const { total, paid } = getExpenseAmounts(target);
+    const history = getNormalizedPaymentHistory({
+      id: target.id,
+      paidAmount: paid,
+      payments: target.payments,
+      date: target.paidDate || target.date,
+      paymentMode: target.paymentMode,
+      settledPackageId: target.settledPackageId,
+      settledPackageNumber: target.settledPackageNumber,
+      createdAt: target.createdAt,
+    });
+    const updates: Partial<ProjectExpense> = {
+      paidAmount: total,
+      pendingAmount: 0,
+      status: 'claimed',
+      claimedAt: new Date().toISOString(),
+      payments: history,
+    };
+    setProjectExpenses((prev) =>
+      prev.map((e) => (e.id === id ? { ...e, ...updates } : e))
+    );
+    const { db, isConfigured } = initFirebase();
+    if (isConfigured && db) {
+      await setDoc(doc(db, 'project_expenses', id), cleanForFirestore(updates), { merge: true });
+    }
   };
 
   const deleteProjectExpense = async (id: string) => {
@@ -965,10 +1447,42 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // Daily Wages CRUD
   const addDailyWageEntry = async (wageData: Omit<DailyWageEntry, 'id' | 'createdAt'>): Promise<string> => {
     const id = 'dw-' + Date.now();
+    const nowIso = new Date().toISOString();
+    const total = Math.max(0, roundMoney(wageData.totalAmount));
+    const isInitiallyPaid = wageData.status === 'paid' || wageData.status === 'completed';
+    const paidAmount =
+      wageData.paidAmount !== undefined
+        ? Math.min(total, Math.max(0, roundMoney(wageData.paidAmount)))
+        : isInitiallyPaid
+          ? total
+          : 0;
+    const pendingAmount = Math.max(0, roundMoney(total - paidAmount));
+    const status: 'paid' | 'pending' = pendingAmount <= 0 ? 'paid' : 'pending';
+    const initialPayments: BillPaymentEntry[] =
+      paidAmount > 0
+        ? [
+          {
+            id: 'pay-' + Date.now(),
+            amount: paidAmount,
+            date: wageData.paidDate || wageData.date || nowIso.split('T')[0],
+            paymentMode: wageData.paymentMode || 'Cash',
+            notes: wageData.notes || 'Initial daily wage payment',
+            source: 'direct',
+            createdAt: nowIso,
+          },
+        ]
+        : [];
+
     const newEntry: DailyWageEntry = {
       ...wageData,
       id,
-      createdAt: new Date().toISOString(),
+      totalAmount: total,
+      paidAmount,
+      pendingAmount,
+      status,
+      payments: initialPayments,
+      paidDate: status === 'paid' ? wageData.paidDate || wageData.date || nowIso.split('T')[0] : undefined,
+      createdAt: nowIso,
     };
 
     setDailyWages((prev) => upsertItem(prev, newEntry));
@@ -980,10 +1494,149 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return id;
   };
 
-  const updateDailyWageStatus = async (id: string, status: 'paid' | 'pending', paymentMode?: string) => {
+  const updateDailyWagePayment = async (
+    id: string,
+    additionalPaid: number,
+    options?: {
+      date?: string;
+      paymentMode?: 'Cash' | 'UPI' | 'Bank Transfer' | 'Cheque';
+      notes?: string;
+    }
+  ) => {
+    const target = dailyWages.find((w) => w.id === id);
+    if (!target) return;
+
+    const { total, paid, pending } = getWageAmounts(target);
+    const history = getNormalizedPaymentHistory({
+      id: target.id,
+      paidAmount: paid,
+      payments: target.payments,
+      date: target.paidDate || target.date,
+      paymentMode: target.paymentMode,
+      settledPackageId: target.settledPackageId,
+      settledPackageNumber: target.settledPackageNumber,
+      createdAt: target.createdAt,
+    });
+
+    const result = buildAddedPaymentResult({
+      total,
+      currentPaid: paid,
+      currentPending: pending,
+      existingHistory: history,
+      additionalPaid,
+      options,
+      defaultNotes: 'Daily wage payment',
+      defaultMode: target.paymentMode || 'Cash',
+    });
+
     const updates: Partial<DailyWageEntry> = {
-      status,
-      paidDate: status === 'paid' ? new Date().toISOString().split('T')[0] : undefined,
+      paidAmount: result.paidAmount,
+      pendingAmount: result.pendingAmount,
+      status: result.isCompleted ? 'paid' : 'pending',
+      payments: result.payments,
+      paidDate: result.paidDate,
+      paymentMode: result.paymentMode || target.paymentMode,
+    };
+
+    setDailyWages((prev) =>
+      prev.map((w) => (w.id === id ? { ...w, ...updates } : w))
+    );
+
+    const { db, isConfigured } = initFirebase();
+    if (isConfigured && db) {
+      await setDoc(doc(db, 'daily_wages', id), cleanForFirestore(updates), { merge: true });
+    }
+  };
+
+  const deleteDailyWagePayment = async (wageId: string, paymentId: string) => {
+    const target = dailyWages.find((w) => w.id === wageId);
+    if (!target) return;
+
+    const { total, paid } = getWageAmounts(target);
+    const history = getNormalizedPaymentHistory({
+      id: target.id,
+      paidAmount: paid,
+      payments: target.payments,
+      date: target.paidDate || target.date,
+      paymentMode: target.paymentMode,
+      settledPackageId: target.settledPackageId,
+      settledPackageNumber: target.settledPackageNumber,
+      createdAt: target.createdAt,
+    });
+
+    const result = buildDeletedPaymentResult({
+      total,
+      existingHistory: history,
+      paymentId,
+    });
+
+    const updates: Partial<DailyWageEntry> = {
+      paidAmount: result.paidAmount,
+      pendingAmount: result.pendingAmount,
+      status: result.isCompleted ? 'paid' : 'pending',
+      payments: result.payments,
+    };
+
+    setDailyWages((prev) =>
+      prev.map((w) => (w.id === wageId ? { ...w, ...updates } : w))
+    );
+
+    const { db, isConfigured } = initFirebase();
+    if (isConfigured && db) {
+      await setDoc(doc(db, 'daily_wages', wageId), cleanForFirestore(updates), { merge: true });
+    }
+  };
+
+  const markDailyWageClaimed = async (id: string) => {
+    const target = dailyWages.find((w) => w.id === id);
+    if (!target) return;
+    const { total, paid } = getWageAmounts(target);
+    const history = getNormalizedPaymentHistory({
+      id: target.id,
+      paidAmount: paid,
+      payments: target.payments,
+      date: target.paidDate || target.date,
+      paymentMode: target.paymentMode,
+      settledPackageId: target.settledPackageId,
+      settledPackageNumber: target.settledPackageNumber,
+      createdAt: target.createdAt,
+    });
+    const updates: Partial<DailyWageEntry> = {
+      paidAmount: total,
+      pendingAmount: 0,
+      status: 'claimed',
+      claimedAt: new Date().toISOString(),
+      payments: history,
+    };
+    setDailyWages((prev) =>
+      prev.map((w) => (w.id === id ? { ...w, ...updates } : w))
+    );
+    const { db, isConfigured } = initFirebase();
+    if (isConfigured && db) {
+      await setDoc(doc(db, 'daily_wages', id), cleanForFirestore(updates), { merge: true });
+    }
+  };
+
+  const updateDailyWageStatus = async (id: string, status: 'paid' | 'pending' | 'claimed' | 'completed', paymentMode?: string) => {
+    const target = dailyWages.find((w) => w.id === id);
+    if (!target) return;
+
+    if (status === 'paid' || status === 'completed') {
+      const { pending } = getWageAmounts(target);
+      if (pending > 0) {
+        await updateDailyWagePayment(id, pending, {
+          paymentMode: (paymentMode as any) || 'Cash',
+        });
+        return;
+      }
+    }
+
+    const nextStatus: 'paid' | 'pending' | 'claimed' =
+      status === 'claimed' ? 'claimed' : status === 'paid' || status === 'completed' ? 'paid' : 'pending';
+    const updates: Partial<DailyWageEntry> = {
+      status: nextStatus,
+      paidDate: nextStatus === 'paid' || nextStatus === 'claimed' ? target.paidDate || new Date().toISOString().split('T')[0] : undefined,
+      ...(nextStatus === 'claimed' ? { claimedAt: new Date().toISOString() } : {}),
     };
     if (paymentMode) {
       updates.paymentMode = paymentMode as any;
@@ -1012,7 +1665,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const addBillingPackage = async (
     pkgData: Omit<BillingPackage, 'id' | 'createdAt' | 'packageNumber' | 'status'> & {
       packageNumber?: string;
-      status?: 'unpaid' | 'paid';
+      status?: 'unpaid' | 'paid' | 'claimed';
     }
   ): Promise<string> => {
     const id = 'pkg-' + Date.now();
@@ -1050,42 +1703,136 @@ export function DataProvider({ children }: { children: ReactNode }) {
     const pkg = packages.find((p) => p.id === packageId);
     if (!pkg) return;
 
-    const today = new Date().toISOString().split('T')[0];
+    const nowIso = new Date().toISOString();
+    const today = nowIso.split('T')[0];
 
-    // 1. Mark all constituent vendor transactions as paid
-    if (pkg.vendorTransactionIds && pkg.vendorTransactionIds.length > 0) {
-      const vSet = new Set(pkg.vendorTransactionIds);
+    const buildPackagePaymentFields = (params: {
+      id: string;
+      total: number;
+      currentPaid: number;
+      existingHistory: BillPaymentEntry[];
+      idPrefix: string;
+    }) => {
+      const remaining = Math.max(0, roundMoney(params.total - params.currentPaid));
+      const updatedPayments: BillPaymentEntry[] =
+        remaining > 0
+          ? [
+            ...params.existingHistory,
+            {
+              id: `${params.idPrefix}-${Date.now()}-${params.id.slice(-4)}`,
+              amount: remaining,
+              date: today,
+              paymentMode: 'Bank Transfer',
+              notes: `Settled via Package ${pkg.packageNumber} (${pkg.title})`,
+              source: 'package',
+              packageId: pkg.id,
+              packageNumber: pkg.packageNumber,
+              createdAt: nowIso,
+            },
+          ]
+          : params.existingHistory;
+      return {
+        paidAmount: params.total,
+        pendingAmount: 0,
+        payments: updatedPayments,
+        settledPackageId: pkg.id,
+        settledPackageNumber: pkg.packageNumber,
+      };
+    };
+
+    const vendorUpdatesMap = new Map<string, Partial<VendorTransaction>>();
+    for (const vid of pkg.vendorTransactionIds || []) {
+      const vtx = vendorTransactions.find((t) => t.id === vid);
+      if (vtx) {
+        const res = buildPackagePaymentFields({
+          id: vtx.id,
+          total: vtx.totalAmount,
+          currentPaid: Number(vtx.paidAmount) || 0,
+          existingHistory: getExistingPaymentHistory(vtx),
+          idPrefix: 'vpay-pkg',
+        });
+        vendorUpdatesMap.set(vid, { ...res, paymentStatus: 'claimed', claimedAt: nowIso });
+      }
+    }
+
+    const wageUpdatesMap = new Map<string, Partial<DailyWageEntry>>();
+    for (const wid of pkg.dailyWageIds || []) {
+      const w = dailyWages.find((item) => item.id === wid);
+      if (w) {
+        const { total, paid } = getWageAmounts(w);
+        const history = getNormalizedPaymentHistory({
+          id: w.id,
+          paidAmount: paid,
+          payments: w.payments,
+          date: w.paidDate || w.date,
+          paymentMode: w.paymentMode,
+          settledPackageId: w.settledPackageId,
+          settledPackageNumber: w.settledPackageNumber,
+          createdAt: w.createdAt,
+        });
+        const res = buildPackagePaymentFields({
+          id: w.id,
+          total,
+          currentPaid: paid,
+          existingHistory: history,
+          idPrefix: 'wpay-pkg',
+        });
+        wageUpdatesMap.set(wid, { ...res, status: 'claimed', paidDate: w.paidDate || today, claimedAt: nowIso });
+      }
+    }
+
+    const expenseUpdatesMap = new Map<string, Partial<ProjectExpense>>();
+    for (const eid of pkg.projectExpenseIds || []) {
+      const e = projectExpenses.find((item) => item.id === eid);
+      if (e) {
+        const { total, paid } = getExpenseAmounts(e);
+        const history = getNormalizedPaymentHistory({
+          id: e.id,
+          paidAmount: paid,
+          payments: e.payments,
+          date: e.paidDate || e.date,
+          paymentMode: e.paymentMode,
+          settledPackageId: e.settledPackageId,
+          settledPackageNumber: e.settledPackageNumber,
+          createdAt: e.createdAt,
+        });
+        const res = buildPackagePaymentFields({
+          id: e.id,
+          total,
+          currentPaid: paid,
+          existingHistory: history,
+          idPrefix: 'epay-pkg',
+        });
+        expenseUpdatesMap.set(eid, { ...res, status: 'claimed', paidDate: e.paidDate || today, claimedAt: nowIso });
+      }
+    }
+
+    // 1. Mark all constituent vendor transactions as claimed via package
+    if (vendorUpdatesMap.size > 0) {
       setVendorTransactions((prev) =>
-        prev.map((t) =>
-          vSet.has(t.id) ? { ...t, paidAmount: t.totalAmount, pendingAmount: 0, paymentStatus: 'paid' } : t
-        )
+        prev.map((t) => (vendorUpdatesMap.has(t.id) ? { ...t, ...vendorUpdatesMap.get(t.id)! } : t))
       );
     }
 
-    // 2. Mark all constituent daily wages as paid
-    if (pkg.dailyWageIds && pkg.dailyWageIds.length > 0) {
-      const wSet = new Set(pkg.dailyWageIds);
+    // 2. Mark all constituent daily wages as claimed via package
+    if (wageUpdatesMap.size > 0) {
       setDailyWages((prev) =>
-        prev.map((w) =>
-          wSet.has(w.id) ? { ...w, status: 'paid', paidDate: today } : w
-        )
+        prev.map((w) => (wageUpdatesMap.has(w.id) ? { ...w, ...wageUpdatesMap.get(w.id)! } : w))
       );
     }
 
-    // 3. Mark all constituent direct expenses as paid
-    if (pkg.projectExpenseIds && pkg.projectExpenseIds.length > 0) {
-      const eSet = new Set(pkg.projectExpenseIds);
+    // 3. Mark all constituent direct expenses as claimed via package
+    if (expenseUpdatesMap.size > 0) {
       setProjectExpenses((prev) =>
-        prev.map((e) =>
-          eSet.has(e.id) ? { ...e, status: 'paid', paidDate: today } : e
-        )
+        prev.map((e) => (expenseUpdatesMap.has(e.id) ? { ...e, ...expenseUpdatesMap.get(e.id)! } : e))
       );
     }
 
-    // 4. Update the package record status
+    // 4. Update the package record status to claimed
     const pkgUpdates: Partial<BillingPackage> = {
-      status: 'paid',
-      paidAt: new Date().toISOString(),
+      status: 'claimed',
+      paidAt: nowIso,
+      claimedAt: nowIso,
     };
     setPackages((prev) =>
       prev.map((p) => (p.id === packageId ? { ...p, ...pkgUpdates } : p))
@@ -1108,27 +1855,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
     if (isConfigured && db) {
       try {
         await setDoc(doc(db, 'packages', packageId), cleanForFirestore(pkgUpdates), { merge: true });
-        for (const vid of pkg.vendorTransactionIds || []) {
-          const vtx = vendorTransactions.find((t) => t.id === vid);
-          if (vtx) {
-            await setDoc(doc(db, 'vendor_transactions', vid), cleanForFirestore({
-              paidAmount: vtx.totalAmount,
-              pendingAmount: 0,
-              paymentStatus: 'paid'
-            }), { merge: true });
-          }
+        for (const [vid, updates] of Array.from(vendorUpdatesMap.entries())) {
+          await setDoc(doc(db, 'vendor_transactions', vid), cleanForFirestore(updates), { merge: true });
         }
-        for (const wid of pkg.dailyWageIds || []) {
-          await setDoc(doc(db, 'daily_wages', wid), cleanForFirestore({
-            status: 'paid',
-            paidDate: today
-          }), { merge: true });
+        for (const [wid, updates] of Array.from(wageUpdatesMap.entries())) {
+          await setDoc(doc(db, 'daily_wages', wid), cleanForFirestore(updates), { merge: true });
         }
-        for (const eid of pkg.projectExpenseIds || []) {
-          await setDoc(doc(db, 'project_expenses', eid), cleanForFirestore({
-            status: 'paid',
-            paidDate: today
-          }), { merge: true });
+        for (const [eid, updates] of Array.from(expenseUpdatesMap.entries())) {
+          await setDoc(doc(db, 'project_expenses', eid), cleanForFirestore(updates), { merge: true });
         }
       } catch (err) {
         console.error('Failed to sync package batch payment to Firestore:', err);
@@ -1195,15 +1929,17 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setInternalTransactions([]);
     setDailyWages([]);
     setAppUsers([]);
+    setPackages([]);
 
-    localStorage.removeItem(STORAGE_KEYS.PROJECTS);
-    localStorage.removeItem(STORAGE_KEYS.VENDORS);
-    localStorage.removeItem(STORAGE_KEYS.VENDOR_TX);
-    localStorage.removeItem(STORAGE_KEYS.CLIENT_PAY);
-    localStorage.removeItem(STORAGE_KEYS.PROJECT_EXP);
-    localStorage.removeItem(STORAGE_KEYS.INTERNAL_TX);
-    localStorage.removeItem(STORAGE_KEYS.DAILY_WAGES);
-    localStorage.removeItem(STORAGE_KEYS.APP_USERS);
+    safeRemoveStorage(STORAGE_KEYS.PROJECTS);
+    safeRemoveStorage(STORAGE_KEYS.VENDORS);
+    safeRemoveStorage(STORAGE_KEYS.VENDOR_TX);
+    safeRemoveStorage(STORAGE_KEYS.CLIENT_PAY);
+    safeRemoveStorage(STORAGE_KEYS.PROJECT_EXP);
+    safeRemoveStorage(STORAGE_KEYS.INTERNAL_TX);
+    safeRemoveStorage(STORAGE_KEYS.DAILY_WAGES);
+    safeRemoveStorage(STORAGE_KEYS.APP_USERS);
+    safeRemoveStorage(STORAGE_KEYS.PACKAGES);
   };
 
   const exportBackupJSON = (): string => {
@@ -1257,31 +1993,23 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return visibleVendorTransactions.reduce((sum, v) => sum + (Number(v.pendingAmount) || 0), 0);
   }, [visibleVendorTransactions]);
 
-  // Direct Expenses KPIs: Only PAID expenses enter actual cash outflow expenses!
-  // Unpaid expenses remain tracked as pending liability until marked as paid.
+  // Direct Expenses KPIs: Only PAID amounts enter actual cash outflow expenses!
+  // Unpaid/pending portions remain tracked as pending liability until paid.
   const totalDirectExpenses = useMemo(() => {
-    return visibleProjectExpenses
-      .filter((e) => e.status === 'paid')
-      .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+    return visibleProjectExpenses.reduce((sum, e) => sum + getExpenseAmounts(e).paid, 0);
   }, [visibleProjectExpenses]);
 
   const totalPendingDirectExpenses = useMemo(() => {
-    return visibleProjectExpenses
-      .filter((e) => e.status !== 'paid')
-      .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+    return visibleProjectExpenses.reduce((sum, e) => sum + getExpenseAmounts(e).pending, 0);
   }, [visibleProjectExpenses]);
 
   // Wages KPIs:
   const totalPaidWages = useMemo(() => {
-    return visibleDailyWages
-      .filter((w) => w.status === 'paid')
-      .reduce((sum, w) => sum + (Number(w.totalAmount) || 0), 0);
+    return visibleDailyWages.reduce((sum, w) => sum + getWageAmounts(w).paid, 0);
   }, [visibleDailyWages]);
 
   const totalPendingWages = useMemo(() => {
-    return visibleDailyWages
-      .filter((w) => w.status === 'pending')
-      .reduce((sum, w) => sum + (Number(w.totalAmount) || 0), 0);
+    return visibleDailyWages.reduce((sum, w) => sum + getWageAmounts(w).pending, 0);
   }, [visibleDailyWages]);
 
   const totalWagesBilled = useMemo(() => {
@@ -1308,6 +2036,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         currentUser,
         currentUserRole,
         authLoading,
+        dataLoading,
         login,
         register,
         logout,
@@ -1336,7 +2065,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
         addVendorTransaction,
         updateVendorTransactionPayment,
+        deleteVendorTransactionPayment,
         markVendorTransactionPaid,
+        markVendorTransactionClaimed,
         deleteVendorTransaction,
 
         addClientPayment,
@@ -1344,7 +2075,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
         addProjectExpense,
         updateProjectExpenseStatus,
+        updateProjectExpensePayment,
+        deleteProjectExpensePayment,
         markProjectExpensePaid,
+        markProjectExpenseClaimed,
         deleteProjectExpense,
 
         addInternalTransaction,
@@ -1352,10 +2086,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
         addDailyWageEntry,
         updateDailyWageStatus,
+        updateDailyWagePayment,
+        deleteDailyWagePayment,
+        markDailyWageClaimed,
         deleteDailyWageEntry,
 
         addBillingPackage,
         markPackagePaid,
+        markPackageClaimed: markPackagePaid,
         deleteBillingPackage,
 
         addAppUser,

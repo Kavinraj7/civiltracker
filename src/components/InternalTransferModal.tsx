@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { useData } from '@/lib/dataContext';
 import { X, ArrowLeftRight, AlertCircle } from 'lucide-react';
-import { formatCurrency } from '@/lib/utils';
+import { formatCurrency, getWageAmounts, getExpenseAmounts } from '@/lib/utils';
 
 interface InternalTransferModalProps {
   initialFromProjectId?: string;
@@ -14,8 +14,8 @@ export const InternalTransferModal: React.FC<InternalTransferModalProps> = ({
   initialFromProjectId,
   onClose,
 }) => {
-  const { 
-    projects, 
+  const {
+    projects,
     addInternalTransaction,
     clientPayments,
     vendorTransactions,
@@ -59,12 +59,8 @@ export const InternalTransferModal: React.FC<InternalTransferModalProps> = ({
     const sumTransfersOut = transfersOut.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
 
     const totalVendorPaid = vTransactions.reduce((sum, v) => sum + (Number(v.paidAmount) || 0), 0);
-    const totalWagesPaid = wages
-      .filter((w) => w.status === 'paid')
-      .reduce((sum, w) => sum + (Number(w.totalAmount) || 0), 0);
-    const totalExpensesPaid = expenses
-      .filter((e) => e.status === 'paid')
-      .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+    const totalWagesPaid = wages.reduce((sum, w) => sum + getWageAmounts(w).paid, 0);
+    const totalExpensesPaid = expenses.reduce((sum, e) => sum + getExpenseAmounts(e).paid, 0);
 
     const totalSpent = totalVendorPaid + totalWagesPaid + totalExpensesPaid;
     const netInternal = sumTransfersIn - sumTransfersOut;
@@ -139,7 +135,7 @@ export const InternalTransferModal: React.FC<InternalTransferModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm overflow-y-auto">
       <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden my-auto text-slate-900 animate-in fade-in zoom-in-95 duration-150">
-        
+
         {/* Header */}
         <div className="p-5 border-b border-slate-200 flex items-center justify-between bg-white">
           <div className="flex items-center space-x-2.5">

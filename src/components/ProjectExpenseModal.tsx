@@ -208,8 +208,8 @@ export const ProjectExpenseModal: React.FC<ProjectExpenseModalProps> = ({
                 onChange={(e) => setStatus(e.target.value as 'unpaid' | 'paid')}
                 className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-900 font-bold focus:outline-none focus:border-amber-500 text-xs shadow-sm"
               >
-                <option value="unpaid">Unpaid (Pending Bill)</option>
-                <option value="paid">Paid (Disbursed)</option>
+                <option value="unpaid">Pending (Unpaid Bill)</option>
+                <option value="paid">Paid (Paid Today)</option>
               </select>
             </div>
 

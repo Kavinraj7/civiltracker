@@ -553,11 +553,9 @@ export const VendorTransactionModal: React.FC<VendorTransactionModalProps> = ({
                     <span className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-full ${
                       pendingAmount === 0 && totalAmount > 0
                         ? 'bg-emerald-100 text-emerald-800'
-                        : numPaid > 0
-                        ? 'bg-amber-100 text-amber-800'
-                        : 'bg-rose-100 text-rose-800'
+                        : 'bg-amber-100 text-amber-800'
                     }`}>
-                      {pendingAmount === 0 && totalAmount > 0 ? 'Fully Paid' : numPaid > 0 ? 'Partial' : 'Unpaid'}
+                      {pendingAmount === 0 && totalAmount > 0 ? 'Paid' : 'Pending'}
                     </span>
                   </div>
                 </div>

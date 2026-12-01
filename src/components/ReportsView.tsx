@@ -2,14 +2,14 @@
 
 import React, { useState } from 'react';
 import { useData } from '@/lib/dataContext';
-import { 
-  FileSpreadsheet, 
-  Download, 
-  Printer, 
-  Filter, 
-  TrendingUp, 
-  Truck, 
-  Users, 
+import {
+  FileSpreadsheet,
+  Download,
+  Printer,
+  Filter,
+  TrendingUp,
+  Truck,
+  Users,
   ArrowLeftRight,
   Receipt,
   Calendar,
@@ -17,18 +17,18 @@ import {
   CheckCircle2,
   Search
 } from 'lucide-react';
-import { formatCurrency, formatCompactNumber, formatDate } from '@/lib/utils';
+import { formatCurrency, formatCompactNumber, formatDate, getVendorAmounts, getWageAmounts } from '@/lib/utils';
 import { downloadMultiSheetExcel } from '@/lib/exportMultiSheet';
 
 export const ReportsView: React.FC = () => {
-  const { 
-    projects, 
-    vendors, 
-    clientPayments, 
-    vendorTransactions, 
-    dailyWages, 
+  const {
+    projects,
+    vendors,
+    clientPayments,
+    vendorTransactions,
+    dailyWages,
     projectExpenses,
-    internalTransactions 
+    internalTransactions
   } = useData();
 
   // Filter States
@@ -127,8 +127,8 @@ export const ReportsView: React.FC = () => {
   const sumVendorBilled = filteredVendorTransactions.reduce((s, vt) => s + (Number(vt.totalAmount) || 0), 0);
   const sumVendorPaid = filteredVendorTransactions.reduce((s, vt) => s + (Number(vt.paidAmount) || 0), 0);
   const sumVendorDue = filteredVendorTransactions.reduce((s, vt) => s + (Number(vt.pendingAmount) || 0), 0);
-  const sumWagesPaid = filteredDailyWages.filter((w) => w.status === 'paid').reduce((s, w) => s + (Number(w.totalAmount) || 0), 0);
-  const sumWagesDue = filteredDailyWages.filter((w) => w.status === 'pending').reduce((s, w) => s + (Number(w.totalAmount) || 0), 0);
+  const sumWagesPaid = filteredDailyWages.reduce((s, w) => s + getWageAmounts(w).paid, 0);
+  const sumWagesDue = filteredDailyWages.reduce((s, w) => s + getWageAmounts(w).pending, 0);
   const sumWagesTotal = filteredDailyWages.reduce((s, w) => s + (Number(w.totalAmount) || 0), 0);
   const sumInternalTransfers = filteredInternalTransactions.reduce((s, it) => s + (Number(it.amount) || 0), 0);
 
@@ -152,8 +152,8 @@ export const ReportsView: React.FC = () => {
 
   // Export handlers
   const handleExportCSV = () => {
-    const projName = selectedProjectId === 'all' 
-      ? 'All_Projects' 
+    const projName = selectedProjectId === 'all'
+      ? 'All_Projects'
       : (projects.find((p) => p.id === selectedProjectId)?.code || 'Project');
     const timestamp = new Date().toISOString().split('T')[0];
 
@@ -247,7 +247,7 @@ export const ReportsView: React.FC = () => {
     } else {
       // Consolidated Master Report
       let csv = 'Date,Stream Category,Project Code,Project Name,Party / Reference,Details / Description,Income (INR),Expense (INR),Status,Reference No\n';
-      
+
       filteredClientPayments.forEach((cp) => {
         const p = projects.find((pr) => pr.id === cp.projectId);
         csv += [
@@ -267,6 +267,7 @@ export const ReportsView: React.FC = () => {
       filteredVendorTransactions.forEach((vt) => {
         const p = projects.find((pr) => pr.id === vt.projectId);
         const v = vendors.find((vend) => vend.id === vt.vendorId);
+        const { statusLabel } = getVendorAmounts(vt);
         csv += [
           escapeCSV(vt.date),
           '"Vendor Material"',
@@ -276,13 +277,14 @@ export const ReportsView: React.FC = () => {
           escapeCSV(`${vt.material} (${vt.quantity} ${vt.unit}) - Paid: ${vt.paidAmount}, Due: ${vt.pendingAmount}`),
           0,
           vt.paidAmount,
-          escapeCSV(vt.paymentStatus),
+          escapeCSV(statusLabel),
           escapeCSV(vt.billNumber || '')
         ].join(',') + '\n';
       });
 
       filteredDailyWages.forEach((dw) => {
         const p = projects.find((pr) => pr.id === dw.projectId);
+        const { paid, statusLabel } = getWageAmounts(dw);
         csv += [
           escapeCSV(dw.date),
           '"Labor Daily Wages"',
@@ -291,8 +293,8 @@ export const ReportsView: React.FC = () => {
           '"Site Workers"',
           escapeCSV(`Maesthri: ${dw.maesthriCount || 0}, Gents: ${dw.gentsCount || 0}, Ladies: ${dw.ladiesCount || 0}`),
           0,
-          dw.status === 'paid' ? dw.totalAmount : 0,
-          escapeCSV(dw.status.toUpperCase()),
+          paid,
+          escapeCSV(statusLabel),
           escapeCSV(dw.paymentMode || '')
         ].join(',') + '\n';
       });
@@ -323,8 +325,8 @@ export const ReportsView: React.FC = () => {
   };
 
   const handleExportMultiSheetExcel = () => {
-    const targetProject = selectedProjectId === 'all' 
-      ? projects[0] 
+    const targetProject = selectedProjectId === 'all'
+      ? projects[0]
       : projects.find((p) => p.id === selectedProjectId);
 
     if (!targetProject) {
@@ -351,7 +353,27 @@ export const ReportsView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      
+
+      {/* Print Letterhead Banner (shows client logo on top-left when printing reports) */}
+      <div className="hidden print:flex items-center justify-between border-b-2 border-slate-900 pb-3 mb-4">
+        <div className="flex items-center gap-4">
+          <img
+            src="/client-logo.jpg"
+            alt="Elite Homes Logo"
+            className="h-16 w-auto object-contain"
+          />
+          <div>
+            <h2 className="text-lg font-extrabold text-slate-900 tracking-tight">ELITE HOMES — FINANCIAL &amp; OPERATIONS REPORT</h2>
+            <p className="text-xs text-slate-600">
+              {selectedProjectId === 'all'
+                ? 'All Projects'
+                : (projects.find((p) => p.id === selectedProjectId)?.name || 'Project')}
+              {(startDate || endDate) ? ` • ${startDate || 'Start'} to ${endDate || 'Present'}` : ''}
+            </p>
+          </div>
+        </div>
+      </div>
+
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -394,7 +416,7 @@ export const ReportsView: React.FC = () => {
 
       {/* Filter Ribbon Card */}
       <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
-        
+
         {/* Stream Selector Buttons */}
         <div>
           <label className="block text-[11px] uppercase font-bold text-slate-400 mb-2">
@@ -414,11 +436,10 @@ export const ReportsView: React.FC = () => {
                 <button
                   key={t.id}
                   onClick={() => setReportType(t.id as any)}
-                  className={`flex items-center space-x-2 p-2.5 rounded-xl border text-xs font-bold transition-all ${
-                    isActive
-                      ? 'bg-amber-500 text-slate-950 border-amber-600 shadow-sm'
-                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                  }`}
+                  className={`flex items-center space-x-2 p-2.5 rounded-xl border text-xs font-bold transition-all ${isActive
+                    ? 'bg-amber-500 text-slate-950 border-amber-600 shadow-sm'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
                   <span className="truncate">{t.label}</span>
@@ -430,7 +451,7 @@ export const ReportsView: React.FC = () => {
 
         {/* Secondary Filter Line: Project, Date & Search */}
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-3 border-t border-slate-100 items-end">
-          
+
           {/* Project Specific Dropdown */}
           <div className="sm:col-span-4">
             <label className="block text-[11px] font-bold text-slate-600 mb-1 flex items-center gap-1">
@@ -575,7 +596,7 @@ export const ReportsView: React.FC = () => {
 
       {/* Report Data Preview Table */}
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
-        
+
         <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/60">
           <div className="flex items-center gap-2">
             <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
@@ -676,11 +697,19 @@ export const ReportsView: React.FC = () => {
                         {vt.pendingAmount > 0 ? formatCurrency(vt.pendingAmount) : '₹0'}
                       </td>
                       <td className="py-2.5 px-4">
-                        <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                          vt.paymentStatus === 'paid' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'
-                        }`}>
-                          {vt.paymentStatus}
-                        </span>
+                        {(() => {
+                          const { isPaid, isClaimed, statusLabel } = getVendorAmounts(vt);
+                          return (
+                            <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${isClaimed
+                              ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                              : isPaid
+                                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                : 'bg-amber-50 text-amber-900 border border-amber-200'
+                              }`}>
+                              {statusLabel}
+                            </span>
+                          );
+                        })()}
                       </td>
                     </tr>
                   );
@@ -704,6 +733,7 @@ export const ReportsView: React.FC = () => {
               <tbody className="divide-y divide-slate-100">
                 {filteredDailyWages.map((dw) => {
                   const p = projects.find((pr) => pr.id === dw.projectId);
+                  const { paid, isPaid, isClaimed, statusLabel } = getWageAmounts(dw);
                   return (
                     <tr key={dw.id} className="hover:bg-slate-50">
                       <td className="py-2.5 px-4 font-semibold whitespace-nowrap">{formatDate(dw.date)}</td>
@@ -718,14 +748,17 @@ export const ReportsView: React.FC = () => {
                         )}
                       </td>
                       <td className="py-2.5 px-4">
-                        <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                          dw.status === 'paid' ? 'bg-amber-100 text-amber-900 border border-amber-300' : 'bg-rose-50 text-rose-700 border border-rose-200'
-                        }`}>
-                          {dw.status}
+                        <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${isClaimed
+                          ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                          : isPaid
+                            ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                            : 'bg-amber-50 text-amber-900 border border-amber-200'
+                          }`}>
+                          {statusLabel}
                         </span>
                       </td>
                       <td className="py-2.5 px-4 text-[11px] text-slate-500">
-                        {dw.status === 'paid' ? `${dw.paymentMode || 'Cash'} on ${dw.paidDate ? formatDate(dw.paidDate) : formatDate(dw.date)}` : 'Pending release'}
+                        {paid > 0 ? `${dw.paymentMode || 'Cash'} (${formatCurrency(paid)})` : 'Pending release'}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono font-bold text-slate-900">
                         {formatCurrency(dw.totalAmount)}
@@ -824,13 +857,16 @@ export const ReportsView: React.FC = () => {
                       <td className="py-2.5 px-4 text-slate-600">{v?.name} • {vt.material} ({vt.quantity} {vt.unit})</td>
                       <td className="py-2.5 px-4 text-right font-mono text-slate-400">-</td>
                       <td className="py-2.5 px-4 text-right font-mono font-bold text-blue-700">-{formatCurrency(vt.paidAmount)}</td>
-                      <td className="py-2.5 px-4 font-bold text-[10px] uppercase">{vt.paymentStatus}</td>
+                      <td className="py-2.5 px-4 font-bold text-[10px] uppercase">
+                        {getVendorAmounts(vt).statusLabel}
+                      </td>
                     </tr>
                   );
                 })}
 
                 {filteredDailyWages.map((dw) => {
                   const p = projects.find((pr) => pr.id === dw.projectId);
+                  const { paid, pending, statusLabel } = getWageAmounts(dw);
                   return (
                     <tr key={'w-' + dw.id} className="hover:bg-slate-50">
                       <td className="py-2.5 px-4 font-semibold whitespace-nowrap">{formatDate(dw.date)}</td>
@@ -843,9 +879,11 @@ export const ReportsView: React.FC = () => {
                       <td className="py-2.5 px-4 text-slate-600">Site Labor ({dw.maesthriCount || 0}M, {dw.gentsCount || 0}G, {dw.ladiesCount || 0}L)</td>
                       <td className="py-2.5 px-4 text-right font-mono text-slate-400">-</td>
                       <td className="py-2.5 px-4 text-right font-mono font-bold text-amber-800">
-                        {dw.status === 'paid' ? `-${formatCurrency(dw.totalAmount)}` : `(Due: ${formatCurrency(dw.totalAmount)})`}
+                        {paid > 0 ? `-${formatCurrency(paid)}` : `(Due: ${formatCurrency(pending)})`}
                       </td>
-                      <td className="py-2.5 px-4 font-bold text-[10px] uppercase text-amber-900">{dw.status}</td>
+                      <td className="py-2.5 px-4 font-bold text-[10px] uppercase text-amber-900">
+                        {statusLabel}
+                      </td>
                     </tr>
                   );
                 })}

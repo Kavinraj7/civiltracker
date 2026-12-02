@@ -164,7 +164,7 @@ export const NewUserModal: React.FC<NewUserModalProps> = ({ onClose }) => {
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="incharge@civilcorp.com"
+                placeholder="incharge@civyx.com"
                 required
                 className="w-full pl-9 pr-3 py-2 bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500"
               />
@@ -183,7 +183,7 @@ export const NewUserModal: React.FC<NewUserModalProps> = ({ onClose }) => {
                 type="text"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="e.g. Civil@12345 (Min 6 characters)"
+                placeholder="e.g. Civyx@12345 (Min 6 characters)"
                 required
                 minLength={6}
                 className="w-full pl-9 pr-3 py-2 bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500 font-mono text-xs"

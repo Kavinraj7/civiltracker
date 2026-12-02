@@ -8,7 +8,7 @@ import {
   Truck,
   Users,
   ArrowLeftRight,
-  DollarSign,
+  IndianRupee,
   Plus,
   ArrowUpRight,
   MapPin,
@@ -224,7 +224,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs uppercase font-bold tracking-wider text-slate-500">Total Expenses</span>
             <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-rose-50 text-rose-600 border border-rose-100 flex items-center justify-center shadow-xs shrink-0">
-              <DollarSign className="w-5 h-5 sm:w-6 sm:h-6 stroke-[2.2]" />
+              <IndianRupee className="w-5 h-5 sm:w-6 sm:h-6 stroke-[2.2]" />
             </div>
           </div>
           <div className="mt-3 sm:mt-4">

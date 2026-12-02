@@ -25,13 +25,16 @@ import {
   CheckCircle2,
   Clock,
   AlertTriangle,
-  Receipt,
+  ReceiptIndianRupee,
   Info,
   X,
-  FileText
+  FileText,
+  Pencil
 } from 'lucide-react';
 import { formatCurrency, formatCompactNumber, formatDate, getVendorAmounts, getWageAmounts, getExpenseAmounts } from '@/lib/utils';
 import { DailyWageModal } from '@/components/DailyWageModal';
+import { VendorTransactionModal } from '@/components/VendorTransactionModal';
+import { ProjectExpenseModal } from '@/components/ProjectExpenseModal';
 import { ConfirmDeleteModal } from '@/components/ConfirmDeleteModal';
 import { ConfirmClaimModal } from '@/components/ConfirmClaimModal';
 import { MakePaymentModal, MakePaymentTarget } from '@/components/MakePaymentModal';
@@ -84,8 +87,11 @@ export const ProjectDetailScreen: React.FC<ProjectDetailScreenProps> = ({
     onConfirm: () => Promise<void>;
   } | null>(null);
 
-  // Daily Wages modal state
+  // Daily Wages & Edit Bill modal states
   const [isDailyWageOpen, setIsDailyWageOpen] = useState(false);
+  const [editingWage, setEditingWage] = useState<DailyWageEntry | null>(null);
+  const [editingExpense, setEditingExpense] = useState<ProjectExpense | null>(null);
+  const [editingVendorTx, setEditingVendorTx] = useState<VendorTransaction | null>(null);
 
   // Delete project confirmation state
   const [isDeletingProject, setIsDeletingProject] = useState(false);
@@ -261,7 +267,7 @@ export const ProjectDetailScreen: React.FC<ProjectDetailScreenProps> = ({
             <div className="bg-gradient-to-br from-rose-50 via-amber-50 to-rose-100/70 border-2 border-rose-300 p-4 sm:p-6 rounded-2xl sm:rounded-3xl shadow-sm hover:shadow-md transition-shadow">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs sm:text-sm uppercase font-extrabold tracking-wider text-rose-900 flex items-center gap-2">
-                  <Receipt className="w-5 h-5 sm:w-6 sm:h-6 text-rose-700 shrink-0" />
+                  <ReceiptIndianRupee className="w-5 h-5 sm:w-6 sm:h-6 text-rose-700 shrink-0" />
                   <span>Total Spent on this Project</span>
                 </span>
                 <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-200/80 text-rose-900 border border-rose-300 shrink-0">
@@ -484,7 +490,7 @@ export const ProjectDetailScreen: React.FC<ProjectDetailScreenProps> = ({
 
                 <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl">
                   <span className="text-xs font-bold text-slate-700 uppercase flex items-center gap-1.5">
-                    <Receipt className="w-4 h-4 text-slate-500" />
+                    <ReceiptIndianRupee className="w-4 h-4 text-slate-500" />
                     Total Wages (Paid + Due)
                   </span>
                   <div className="text-2xl font-black font-mono text-slate-900 mt-2">
@@ -534,8 +540,8 @@ export const ProjectDetailScreen: React.FC<ProjectDetailScreenProps> = ({
                                 <div className="space-y-0.5">
                                   <div className="flex items-center gap-2">
                                     <span className="font-bold text-slate-900">
-                                      {wage.contractorCount ? `C: ${wage.contractorCount} (₹${wage.contractorRate}) • ` : ''}
-                                      M: {wage.maesthriCount} (₹${wage.maesthriRate}) • G: {wage.gentsCount} (₹${wage.gentsRate}) • L: {wage.ladiesCount} (₹${wage.ladiesRate})
+                                      {wage.contractorCount ? `C: ${wage.contractorCount} (₹${wage.contractorRate ?? project.contractorWage ?? 1500}) • ` : ''}
+                                      M: {wage.maesthriCount} (₹{wage.maesthriRate ?? project.maesthriWage ?? 1200}) • G: {wage.gentsCount} (₹{wage.gentsRate ?? project.gentsWage ?? 900}) • L: {wage.ladiesCount} (₹{wage.ladiesRate ?? project.ladiesWage ?? 700})
                                     </span>
                                   </div>
                                   {wage.extraWorkers && wage.extraWorkers.length > 0 && (
@@ -608,6 +614,16 @@ export const ProjectDetailScreen: React.FC<ProjectDetailScreenProps> = ({
                                       title="Mark this Paid wage bill as Claimed"
                                     >
                                       Mark as Claimed
+                                    </button>
+                                  )}
+
+                                  {!isClaimed && (
+                                    <button
+                                      onClick={() => setEditingWage(wage)}
+                                      className="p-1 text-slate-400 hover:text-amber-700 hover:bg-amber-50 rounded transition-colors"
+                                      title="Edit daily wage bill"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
                                     </button>
                                   )}
 
@@ -684,7 +700,7 @@ export const ProjectDetailScreen: React.FC<ProjectDetailScreenProps> = ({
 
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl">
                 <span className="text-xs font-bold text-slate-700 uppercase flex items-center gap-1.5">
-                  <Receipt className="w-4 h-4 text-slate-500" />
+                  <ReceiptIndianRupee className="w-4 h-4 text-slate-500" />
                   Total Expenses (Paid + Due)
                 </span>
                 <div className="text-2xl font-black font-mono text-slate-900 mt-2">
@@ -774,6 +790,15 @@ export const ProjectDetailScreen: React.FC<ProjectDetailScreenProps> = ({
                                   Mark as Claimed
                                 </button>
                               )}
+                              {!isClaimed && (
+                                <button
+                                  onClick={() => setEditingExpense(pe)}
+                                  className="text-slate-400 hover:text-amber-700 hover:bg-amber-50 p-1 rounded transition-colors"
+                                  title="Edit expense bill"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                               <button
                                 onClick={() => setDeleteTarget({
                                   title: 'Delete Direct Expense',
@@ -846,7 +871,7 @@ export const ProjectDetailScreen: React.FC<ProjectDetailScreenProps> = ({
 
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl">
                 <span className="text-xs font-bold text-slate-700 uppercase flex items-center gap-1.5">
-                  <Receipt className="w-4 h-4 text-slate-500" />
+                  <ReceiptIndianRupee className="w-4 h-4 text-slate-500" />
                   Total Billed (Paid + Due)
                 </span>
                 <div className="text-2xl font-black font-mono text-slate-900 mt-2">
@@ -968,6 +993,16 @@ export const ProjectDetailScreen: React.FC<ProjectDetailScreenProps> = ({
                                   </button>
                                 )}
 
+                                {!isClaimed && (
+                                  <button
+                                    onClick={() => setEditingVendorTx(vt)}
+                                    className="text-slate-400 hover:text-blue-700 hover:bg-blue-50 p-1 rounded transition-colors"
+                                    title="Edit vendor bill"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+
                                 <button
                                   onClick={() => setDeleteTarget({
                                     title: 'Delete Material Delivery Bill',
@@ -1077,7 +1112,7 @@ export const ProjectDetailScreen: React.FC<ProjectDetailScreenProps> = ({
 
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl">
                 <span className="text-xs font-bold text-slate-700 uppercase flex items-center gap-1.5">
-                  <Receipt className="w-4 h-4 text-slate-500" />
+                  <ReceiptIndianRupee className="w-4 h-4 text-slate-500" />
                   Number of Transactions
                 </span>
                 <div className="text-2xl font-black font-mono text-slate-900 mt-2">
@@ -1471,12 +1506,36 @@ export const ProjectDetailScreen: React.FC<ProjectDetailScreenProps> = ({
     )
   }
 
-  {/* Daily Wage Modal */ }
+  {/* Daily Wage Modal (Add or Edit) */ }
   {
-    isDailyWageOpen && (
+    (isDailyWageOpen || editingWage) && (
       <DailyWageModal
         initialProjectId={project.id}
-        onClose={() => setIsDailyWageOpen(false)}
+        editingWage={editingWage || undefined}
+        onClose={() => {
+          setIsDailyWageOpen(false);
+          setEditingWage(null);
+        }}
+      />
+    )
+  }
+
+  {/* Edit Direct Expense Modal */ }
+  {
+    editingExpense && (
+      <ProjectExpenseModal
+        editingExpense={editingExpense}
+        onClose={() => setEditingExpense(null)}
+      />
+    )
+  }
+
+  {/* Edit Vendor Bill Modal */ }
+  {
+    editingVendorTx && (
+      <VendorTransactionModal
+        editingTransaction={editingVendorTx}
+        onClose={() => setEditingVendorTx(null)}
       />
     )
   }

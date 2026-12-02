@@ -110,21 +110,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
           
           {/* Organisation Brand Header */}
           <div className="flex items-center justify-between gap-2 px-1 pb-4 border-b border-slate-100">
-            <div className="flex items-center space-x-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-amber-500 to-amber-600 flex items-center justify-center shadow-md shadow-amber-500/20 shrink-0">
-                <Building2 className="w-6 h-6 text-slate-950 stroke-[2.5]" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex items-center space-x-1.5">
-                  <span className="font-bold text-base tracking-tight text-slate-900">
-                    CIVIL<span className="text-amber-600">CORP</span>
-                  </span>
-                  <span className="text-[9px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
-                    Org
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-500 font-medium truncate">Civil Operations Suite</p>
-              </div>
+            <div className="min-w-0">
+              <img
+                src="/platform-logo.png"
+                alt="CIVYX"
+                className="h-9 w-auto object-contain"
+              />
+              <p className="text-[11px] text-slate-500 font-medium truncate mt-1.5">
+                CIVYX Civil Operations Suite
+              </p>
             </div>
 
             {onCloseMobile && (

@@ -12,18 +12,21 @@ import {
   AlertCircle,
   Trash2,
   Eye,
-  DollarSign,
-  Receipt,
+  ReceiptIndianRupee,
   Users,
   Truck,
   X,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Pencil
 } from 'lucide-react';
 import { formatCurrency, formatDate, getVendorAmounts, getWageAmounts, getExpenseAmounts } from '@/lib/utils';
-import { BillingPackage, Project, VendorTransaction } from '@/types';
+import { BillingPackage, DailyWageEntry, Project, ProjectExpense, VendorTransaction } from '@/types';
 import { downloadMultiSheetExcel } from '@/lib/exportMultiSheet';
 import { MakePaymentModal, MakePaymentTarget } from '@/components/MakePaymentModal';
 import { ConfirmClaimModal } from '@/components/ConfirmClaimModal';
+import { DailyWageModal } from '@/components/DailyWageModal';
+import { ProjectExpenseModal } from '@/components/ProjectExpenseModal';
+import { VendorTransactionModal } from '@/components/VendorTransactionModal';
 
 export const PackagesView: React.FC = () => {
   const {
@@ -61,6 +64,9 @@ export const PackagesView: React.FC = () => {
   // Selected Package Breakdown Modal State
   const [viewingPackage, setViewingPackage] = useState<BillingPackage | null>(null);
   const [paymentTarget, setPaymentTarget] = useState<MakePaymentTarget | null>(null);
+  const [editingWage, setEditingWage] = useState<DailyWageEntry | null>(null);
+  const [editingVendorTx, setEditingVendorTx] = useState<VendorTransaction | null>(null);
+  const [editingExpense, setEditingExpense] = useState<ProjectExpense | null>(null);
   const [claimTarget, setClaimTarget] = useState<{
     title: string;
     itemName: string;
@@ -807,7 +813,7 @@ export const PackagesView: React.FC = () => {
                     {/* Direct Site Expenses */}
                     <div className="p-3 bg-white border border-slate-200 rounded-lg space-y-1">
                       <div className="flex items-center gap-1.5 text-slate-500 text-[11px] font-medium">
-                        <Receipt className="w-3.5 h-3.5 text-purple-600" />
+                        <ReceiptIndianRupee className="w-3.5 h-3.5 text-purple-600" />
                         <span>Site Expenses</span>
                       </div>
                       <div className="text-base font-bold font-mono text-slate-900">
@@ -957,28 +963,39 @@ export const PackagesView: React.FC = () => {
                                 </span>
                               </td>
                               <td className="py-2 px-3 text-right">
-                                {pending > 0 && (
-                                  <button
-                                    onClick={() => setPaymentTarget({ kind: 'wage', wage: w })}
-                                    className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-[10px] font-bold transition-colors"
-                                  >
-                                    Make Payment
-                                  </button>
-                                )}
-                                {pending <= 0 && !isClaimed && (
-                                  <button
-                                    onClick={() =>
-                                      setClaimTarget({
-                                        title: 'Mark Wage Bill as Claimed?',
-                                        itemName: `${formatDate(w.date)} - ${formatCurrency(total)}`,
-                                        onConfirm: () => markDailyWageClaimed(w.id),
-                                      })
-                                    }
-                                    className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-[10px] font-bold transition-colors"
-                                  >
-                                    Mark as Claimed
-                                  </button>
-                                )}
+                                <div className="flex items-center justify-end gap-1.5">
+                                  {pending > 0 && (
+                                    <button
+                                      onClick={() => setPaymentTarget({ kind: 'wage', wage: w })}
+                                      className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-[10px] font-bold transition-colors"
+                                    >
+                                      Make Payment
+                                    </button>
+                                  )}
+                                  {pending <= 0 && !isClaimed && (
+                                    <button
+                                      onClick={() =>
+                                        setClaimTarget({
+                                          title: 'Mark Wage Bill as Claimed?',
+                                          itemName: `${formatDate(w.date)} - ${formatCurrency(total)}`,
+                                          onConfirm: () => markDailyWageClaimed(w.id),
+                                        })
+                                      }
+                                      className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-[10px] font-bold transition-colors"
+                                    >
+                                      Mark as Claimed
+                                    </button>
+                                  )}
+                                  {!isClaimed && (
+                                    <button
+                                      onClick={() => setEditingWage(w)}
+                                      className="p-1 text-slate-400 hover:text-amber-700 hover:bg-amber-50 rounded transition-colors"
+                                      title="Edit daily wage bill"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
                               </td>
                             </tr>
                           );
@@ -1049,28 +1066,39 @@ export const PackagesView: React.FC = () => {
                                 </span>
                               </td>
                               <td className="py-2 px-3 text-right">
-                                {pending > 0 && (
-                                  <button
-                                    onClick={() => setPaymentTarget({ kind: 'vendor', transaction: vt })}
-                                    className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-[10px] font-bold transition-colors"
-                                  >
-                                    Make Payment
-                                  </button>
-                                )}
-                                {pending <= 0 && !isClaimed && (
-                                  <button
-                                    onClick={() =>
-                                      setClaimTarget({
-                                        title: 'Mark Vendor Bill as Claimed?',
-                                        itemName: `${vObj?.name || 'Vendor'} - ${vt.material} (${formatCurrency(vt.totalAmount)})`,
-                                        onConfirm: () => markVendorTransactionClaimed(vt.id),
-                                      })
-                                    }
-                                    className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-[10px] font-bold transition-colors"
-                                  >
-                                    Mark as Claimed
-                                  </button>
-                                )}
+                                <div className="flex items-center justify-end gap-1.5">
+                                  {pending > 0 && (
+                                    <button
+                                      onClick={() => setPaymentTarget({ kind: 'vendor', transaction: vt })}
+                                      className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-[10px] font-bold transition-colors"
+                                    >
+                                      Make Payment
+                                    </button>
+                                  )}
+                                  {pending <= 0 && !isClaimed && (
+                                    <button
+                                      onClick={() =>
+                                        setClaimTarget({
+                                          title: 'Mark Vendor Bill as Claimed?',
+                                          itemName: `${vObj?.name || 'Vendor'} - ${vt.material} (${formatCurrency(vt.totalAmount)})`,
+                                          onConfirm: () => markVendorTransactionClaimed(vt.id),
+                                        })
+                                      }
+                                      className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-[10px] font-bold transition-colors"
+                                    >
+                                      Mark as Claimed
+                                    </button>
+                                  )}
+                                  {!isClaimed && (
+                                    <button
+                                      onClick={() => setEditingVendorTx(vt)}
+                                      className="p-1 text-slate-400 hover:text-blue-700 hover:bg-blue-50 rounded transition-colors"
+                                      title="Edit vendor bill"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
                               </td>
                             </tr>
                           );
@@ -1084,7 +1112,7 @@ export const PackagesView: React.FC = () => {
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <h3 className="font-bold text-slate-900 flex items-center gap-1.5">
-                    <Receipt className="w-4 h-4 text-purple-600" />
+                    <ReceiptIndianRupee className="w-4 h-4 text-purple-600" />
                     <span>Direct Site Spendings ({viewingPackage.projectExpenseIds.length})</span>
                   </h3>
                   <span className="font-mono font-bold text-purple-700">
@@ -1132,28 +1160,39 @@ export const PackagesView: React.FC = () => {
                                 </span>
                               </td>
                               <td className="py-2 px-3 text-right">
-                                {pending > 0 && (
-                                  <button
-                                    onClick={() => setPaymentTarget({ kind: 'expense', expense: pe })}
-                                    className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-[10px] font-bold transition-colors"
-                                  >
-                                    Make Payment
-                                  </button>
-                                )}
-                                {pending <= 0 && !isClaimed && (
-                                  <button
-                                    onClick={() =>
-                                      setClaimTarget({
-                                        title: 'Mark Expense Bill as Claimed?',
-                                        itemName: `${pe.category} (${pe.paidTo}) - ${formatCurrency(total)}`,
-                                        onConfirm: () => markProjectExpenseClaimed(pe.id),
-                                      })
-                                    }
-                                    className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-[10px] font-bold transition-colors"
-                                  >
-                                    Mark as Claimed
-                                  </button>
-                                )}
+                                <div className="flex items-center justify-end gap-1.5">
+                                  {pending > 0 && (
+                                    <button
+                                      onClick={() => setPaymentTarget({ kind: 'expense', expense: pe })}
+                                      className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-[10px] font-bold transition-colors"
+                                    >
+                                      Make Payment
+                                    </button>
+                                  )}
+                                  {pending <= 0 && !isClaimed && (
+                                    <button
+                                      onClick={() =>
+                                        setClaimTarget({
+                                          title: 'Mark Expense Bill as Claimed?',
+                                          itemName: `${pe.category} (${pe.paidTo}) - ${formatCurrency(total)}`,
+                                          onConfirm: () => markProjectExpenseClaimed(pe.id),
+                                        })
+                                      }
+                                      className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-[10px] font-bold transition-colors"
+                                    >
+                                      Mark as Claimed
+                                    </button>
+                                  )}
+                                  {!isClaimed && (
+                                    <button
+                                      onClick={() => setEditingExpense(pe)}
+                                      className="p-1 text-slate-400 hover:text-amber-700 hover:bg-amber-50 rounded transition-colors"
+                                      title="Edit expense bill"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
                               </td>
                             </tr>
                           );
@@ -1460,6 +1499,26 @@ export const PackagesView: React.FC = () => {
           itemName={claimTarget.itemName}
           onConfirm={claimTarget.onConfirm}
           onClose={() => setClaimTarget(null)}
+        />
+      )}
+
+      {/* --- MODAL 7: Edit Unclaimed Bills --- */}
+      {editingWage && (
+        <DailyWageModal
+          editingWage={editingWage}
+          onClose={() => setEditingWage(null)}
+        />
+      )}
+      {editingVendorTx && (
+        <VendorTransactionModal
+          editingTransaction={editingVendorTx}
+          onClose={() => setEditingVendorTx(null)}
+        />
+      )}
+      {editingExpense && (
+        <ProjectExpenseModal
+          editingExpense={editingExpense}
+          onClose={() => setEditingExpense(null)}
         />
       )}
 

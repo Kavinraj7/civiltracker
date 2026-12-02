@@ -3,8 +3,13 @@ import './globals.css';
 import { DataProvider } from '@/lib/dataContext';
 
 export const metadata: Metadata = {
-  title: 'CivilCorp — Civil Engineering & Multi-Site Financial Management',
+  title: 'CIVYX — Civil Engineering & Multi-Site Financial Management',
   description: 'Manage civil construction projects, client finances, vendor materials, worker wages, and internal project transfers.',
+  icons: {
+    icon: '/icon.png',
+    shortcut: '/favicon.ico',
+    apple: '/icon.png',
+  },
 };
 
 export default function RootLayout({

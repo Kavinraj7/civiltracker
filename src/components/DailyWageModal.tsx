@@ -16,10 +16,11 @@ import {
   Building2,
   BadgeIndianRupee
 } from 'lucide-react';
-import { formatCurrency } from '@/lib/utils';
+import { formatCurrency, getWageAmounts } from '@/lib/utils';
 
 interface DailyWageModalProps {
   initialProjectId?: string;
+  editingWage?: DailyWageEntry;
   onClose: () => void;
 }
 
@@ -33,12 +34,20 @@ interface ExtraWorkerRow {
 
 export const DailyWageModal: React.FC<DailyWageModalProps> = ({
   initialProjectId,
+  editingWage,
   onClose,
 }) => {
-  const { projects, addDailyWageEntry } = useData();
+  const { projects, addDailyWageEntry, updateDailyWageEntry } = useData();
+  const isEditing = Boolean(editingWage);
+  const existingAmounts = editingWage ? getWageAmounts(editingWage) : null;
+  const hasLockedPartialPayment = Boolean(
+    editingWage &&
+    existingAmounts &&
+    (editingWage.settledPackageId || (editingWage.payments?.length || 0) > 1 || (existingAmounts.paid > 0 && existingAmounts.pending > 0))
+  );
 
-  const [projectId, setProjectId] = useState<string>(initialProjectId || projects[0]?.id || '');
-  const [date, setDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [projectId, setProjectId] = useState<string>(editingWage?.projectId || initialProjectId || projects[0]?.id || '');
+  const [date, setDate] = useState<string>(editingWage?.date || new Date().toISOString().split('T')[0]);
 
   // Selected project reference to fetch fixed wage rates
   const selectedProject = useMemo(() => {
@@ -46,41 +55,74 @@ export const DailyWageModal: React.FC<DailyWageModalProps> = ({
   }, [projects, projectId]);
 
   // Standard workers: Contractor (placed first), Maesthri, Gents, Ladies
-  const [contractorCount, setContractorCount] = useState<string>('0');
+  const [contractorCount, setContractorCount] = useState<string>(
+    editingWage ? String(editingWage.contractorCount ?? 0) : '0'
+  );
   const [contractorRate, setContractorRate] = useState<string>(
-    selectedProject?.contractorWage ? selectedProject.contractorWage.toString() : '1500'
+    editingWage?.contractorRate !== undefined
+      ? String(editingWage.contractorRate)
+      : selectedProject?.contractorWage ? selectedProject.contractorWage.toString() : '1500'
   );
 
-  const [maesthriCount, setMaesthriCount] = useState<string>('1');
+  const [maesthriCount, setMaesthriCount] = useState<string>(
+    editingWage ? String(editingWage.maesthriCount ?? 0) : '1'
+  );
   const [maesthriRate, setMaesthriRate] = useState<string>(
-    selectedProject?.maesthriWage ? selectedProject.maesthriWage.toString() : '1200'
+    editingWage?.maesthriRate !== undefined
+      ? String(editingWage.maesthriRate)
+      : selectedProject?.maesthriWage ? selectedProject.maesthriWage.toString() : '1200'
   );
 
-  const [gentsCount, setGentsCount] = useState<string>('4');
+  const [gentsCount, setGentsCount] = useState<string>(
+    editingWage ? String(editingWage.gentsCount ?? 0) : '4'
+  );
   const [gentsRate, setGentsRate] = useState<string>(
-    selectedProject?.gentsWage ? selectedProject.gentsWage.toString() : '900'
+    editingWage?.gentsRate !== undefined
+      ? String(editingWage.gentsRate)
+      : selectedProject?.gentsWage ? selectedProject.gentsWage.toString() : '900'
   );
 
-  const [ladiesCount, setLadiesCount] = useState<string>('3');
+  const [ladiesCount, setLadiesCount] = useState<string>(
+    editingWage ? String(editingWage.ladiesCount ?? 0) : '3'
+  );
   const [ladiesRate, setLadiesRate] = useState<string>(
-    selectedProject?.ladiesWage ? selectedProject.ladiesWage.toString() : '700'
+    editingWage?.ladiesRate !== undefined
+      ? String(editingWage.ladiesRate)
+      : selectedProject?.ladiesWage ? selectedProject.ladiesWage.toString() : '700'
   );
 
-  // Extra custom persons/roles - by default 1 row visible
-  const [extraWorkers, setExtraWorkers] = useState<ExtraWorkerRow[]>([
-    {
-      id: 'extra-1',
-      nameOrRole: '',
-      count: '1',
-      ratePerDay: '1000',
-      category: 'Daily Wage',
-    },
-  ]);
+  // Extra custom persons/roles - by default 1 row visible when creating
+  const [extraWorkers, setExtraWorkers] = useState<ExtraWorkerRow[]>(() => {
+    if (editingWage) {
+      return (editingWage.extraWorkers || []).map((ew, idx) => ({
+        id: ew.id || `extra-edit-${idx}`,
+        nameOrRole: ew.nameOrRole || '',
+        count: String(ew.count ?? 0),
+        ratePerDay: String(ew.ratePerDay ?? 0),
+        category: ew.category || 'Daily Wage',
+      }));
+    }
+    return [
+      {
+        id: 'extra-1',
+        nameOrRole: '',
+        count: '1',
+        ratePerDay: '1000',
+        category: 'Daily Wage',
+      },
+    ];
+  });
 
   // Status & payment details
-  const [status, setStatus] = useState<'paid' | 'pending'>('pending');
-  const [paymentMode, setPaymentMode] = useState<'Cash' | 'UPI' | 'Bank Transfer' | 'Cheque'>('Cash');
-  const [notes, setNotes] = useState<string>('');
+  const [status, setStatus] = useState<'paid' | 'pending'>(
+    editingWage
+      ? (editingWage.status === 'paid' || editingWage.status === 'completed' ? 'paid' : 'pending')
+      : 'pending'
+  );
+  const [paymentMode, setPaymentMode] = useState<'Cash' | 'UPI' | 'Bank Transfer' | 'Cheque'>(
+    editingWage?.paymentMode || 'Cash'
+  );
+  const [notes, setNotes] = useState<string>(editingWage?.notes || '');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -204,10 +246,19 @@ export const DailyWageModal: React.FC<DailyWageModalProps> = ({
         payload.notes = notes.trim();
       }
 
-      await addDailyWageEntry(payload);
+      if (editingWage) {
+        if (hasLockedPartialPayment && existingAmounts && grandTotal < existingAmounts.paid) {
+          setError(`Total wage bill cannot be less than already paid amount (${formatCurrency(existingAmounts.paid)}).`);
+          setLoading(false);
+          return;
+        }
+        await updateDailyWageEntry(editingWage.id, { ...payload, notes: notes.trim() });
+      } else {
+        await addDailyWageEntry(payload);
+      }
       onClose();
     } catch (err: any) {
-      setError(err.message || 'Failed to record daily wages');
+      setError(err.message || 'Failed to save daily wages');
     } finally {
       setLoading(false);
     }
@@ -224,7 +275,9 @@ export const DailyWageModal: React.FC<DailyWageModalProps> = ({
               <Users className="w-5 h-5 stroke-[2.5]" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">Add Daily Worker Wages (Site Attendance Bill)</h2>
+              <h2 className="text-base font-bold text-slate-900">
+                {isEditing ? 'Edit Daily Worker Wage Bill' : 'Add Daily Worker Wages (Site Attendance Bill)'}
+              </h2>
               <p className="text-xs text-slate-500">Record daily headcount of Contractor, Maesthri, Gents, Ladies & extra staff</p>
             </div>
           </div>
@@ -519,39 +572,45 @@ export const DailyWageModal: React.FC<DailyWageModalProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
             {/* Left 7 cols: Payment Status & Notes */}
             <div className="lg:col-span-7 bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
-              <div>
-                <label className="block text-slate-700 font-bold mb-1">Payment Status For This Day *</label>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setStatus('pending')}
-                    className={`py-2 px-3 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
-                      status === 'pending'
-                        ? 'bg-rose-50 border-rose-300 text-rose-800 shadow-sm'
-                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    <Clock className="w-3.5 h-3.5 text-rose-600" />
-                    <span>Pending Payment</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setStatus('paid')}
-                    className={`py-2 px-3 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
-                      status === 'paid'
-                        ? 'bg-emerald-50 border-emerald-300 text-emerald-800 shadow-sm'
-                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Paid Today</span>
-                  </button>
+              {hasLockedPartialPayment && existingAmounts ? (
+                <div className="p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-blue-900 text-[11px] font-medium">
+                  Partial payments of <strong className="font-mono">{formatCurrency(existingAmounts.paid)}</strong> already recorded. New pending due will recalculate automatically ({formatCurrency(Math.max(0, grandTotal - existingAmounts.paid))}).
                 </div>
-              </div>
+              ) : (
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">Payment Status For This Day *</label>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setStatus('pending')}
+                      className={`py-2 px-3 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                        status === 'pending'
+                          ? 'bg-rose-50 border-rose-300 text-rose-800 shadow-sm'
+                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Clock className="w-3.5 h-3.5 text-rose-600" />
+                      <span>Pending Payment</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setStatus('paid')}
+                      className={`py-2 px-3 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                        status === 'paid'
+                          ? 'bg-emerald-50 border-emerald-300 text-emerald-800 shadow-sm'
+                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Paid Today</span>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Payment Mode (if Paid) */}
-              {status === 'paid' && (
+              {!hasLockedPartialPayment && status === 'paid' && (
                 <div>
                   <label className="block text-slate-700 font-bold mb-1">Disbursement Mode *</label>
                   <select
@@ -630,7 +689,7 @@ export const DailyWageModal: React.FC<DailyWageModalProps> = ({
               disabled={loading}
               className="px-5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl font-bold transition-all shadow-md shadow-amber-500/20 disabled:opacity-50"
             >
-              {loading ? 'Generating Bill...' : `Save Wage Bill (${formatCurrency(grandTotal)})`}
+              {loading ? (isEditing ? 'Saving Changes...' : 'Generating Bill...') : `${isEditing ? 'Save Changes' : 'Save Wage Bill'} (${formatCurrency(grandTotal)})`}
             </button>
           </div>
         </form>

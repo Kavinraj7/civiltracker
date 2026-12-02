@@ -11,7 +11,7 @@ import {
   Truck,
   Users,
   ArrowLeftRight,
-  Receipt,
+  ReceiptIndianRupee,
   Calendar,
   Building2,
   CheckCircle2,
@@ -424,7 +424,7 @@ export const ReportsView: React.FC = () => {
           </label>
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
             {[
-              { id: 'all', label: 'Consolidated (All)', icon: Receipt },
+              { id: 'all', label: 'Consolidated (All)', icon: ReceiptIndianRupee },
               { id: 'client', label: 'Client Income', icon: TrendingUp },
               { id: 'vendor', label: 'Vendor Bills', icon: Truck },
               { id: 'wages', label: 'Daily Wages', icon: Users },

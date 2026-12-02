@@ -3,11 +3,12 @@
 import React, { useState } from 'react';
 import { useData } from '@/lib/dataContext';
 import { X, Users, AlertCircle } from 'lucide-react';
-import { formatCurrency } from '@/lib/utils';
+import { formatCurrency, getExpenseAmounts } from '@/lib/utils';
 import { ProjectExpense } from '@/types';
 
 interface ProjectExpenseModalProps {
   initialProjectId?: string;
+  editingExpense?: ProjectExpense;
   onClose: () => void;
 }
 
@@ -25,19 +26,33 @@ const EXPENSE_CATEGORIES: ProjectExpense['category'][] = [
 
 export const ProjectExpenseModal: React.FC<ProjectExpenseModalProps> = ({
   initialProjectId,
+  editingExpense,
   onClose,
 }) => {
-  const { projects, addProjectExpense } = useData();
+  const { projects, addProjectExpense, updateProjectExpense } = useData();
+  const isEditing = Boolean(editingExpense);
+  const existingAmounts = editingExpense ? getExpenseAmounts(editingExpense) : null;
+  const hasLockedPartialPayment = Boolean(
+    editingExpense &&
+    existingAmounts &&
+    (editingExpense.settledPackageId || (editingExpense.payments?.length || 0) > 1 || (existingAmounts.paid > 0 && existingAmounts.pending > 0))
+  );
 
-  const [projectId, setProjectId] = useState<string>(initialProjectId || projects[0]?.id || '');
-  const [category, setCategory] = useState<ProjectExpense['category']>('Worker Wages / Labor');
-  const [amount, setAmount] = useState<string>('');
-  const [paidTo, setPaidTo] = useState<string>('');
-  const [date, setDate] = useState<string>(new Date().toISOString().split('T')[0]);
-  const [paymentMode, setPaymentMode] = useState<'Cash' | 'UPI' | 'Bank Transfer' | 'Cheque'>('Cash');
-  const [voucherNo, setVoucherNo] = useState<string>('VOUCH-' + Math.floor(100 + Math.random() * 900));
-  const [status, setStatus] = useState<'unpaid' | 'paid'>('unpaid');
-  const [notes, setNotes] = useState<string>('');
+  const [projectId, setProjectId] = useState<string>(editingExpense?.projectId || initialProjectId || projects[0]?.id || '');
+  const [category, setCategory] = useState<ProjectExpense['category']>(editingExpense?.category || 'Worker Wages / Labor');
+  const [amount, setAmount] = useState<string>(editingExpense ? String(editingExpense.amount) : '');
+  const [paidTo, setPaidTo] = useState<string>(editingExpense?.paidTo || '');
+  const [date, setDate] = useState<string>(editingExpense?.date || new Date().toISOString().split('T')[0]);
+  const [paymentMode, setPaymentMode] = useState<'Cash' | 'UPI' | 'Bank Transfer' | 'Cheque'>(editingExpense?.paymentMode || 'Cash');
+  const [voucherNo, setVoucherNo] = useState<string>(
+    editingExpense ? (editingExpense.voucherNo || '') : ('VOUCH-' + Math.floor(100 + Math.random() * 900))
+  );
+  const [status, setStatus] = useState<'unpaid' | 'paid'>(
+    editingExpense
+      ? (editingExpense.status === 'paid' || editingExpense.status === 'completed' ? 'paid' : 'unpaid')
+      : 'unpaid'
+  );
+  const [notes, setNotes] = useState<string>(editingExpense?.notes || '');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -59,6 +74,11 @@ export const ProjectExpenseModal: React.FC<ProjectExpenseModalProps> = ({
       return;
     }
 
+    if (editingExpense && hasLockedPartialPayment && existingAmounts && numAmount < existingAmounts.paid) {
+      setError(`Expense amount cannot be less than already paid amount (${formatCurrency(existingAmounts.paid)}).`);
+      return;
+    }
+
     try {
       setLoading(true);
       const expPayload: any = {
@@ -69,15 +89,20 @@ export const ProjectExpenseModal: React.FC<ProjectExpenseModalProps> = ({
         date,
         paymentMode,
         status,
-        paidDate: status === 'paid' ? date : undefined,
+        paidDate: status === 'paid' ? (editingExpense?.paidDate || date) : undefined,
       };
-      if (voucherNo.trim()) expPayload.voucherNo = voucherNo.trim();
-      if (notes.trim()) expPayload.notes = notes.trim();
-
-      await addProjectExpense(expPayload);
+      if (editingExpense) {
+        expPayload.voucherNo = voucherNo.trim();
+        expPayload.notes = notes.trim();
+        await updateProjectExpense(editingExpense.id, expPayload);
+      } else {
+        if (voucherNo.trim()) expPayload.voucherNo = voucherNo.trim();
+        if (notes.trim()) expPayload.notes = notes.trim();
+        await addProjectExpense(expPayload);
+      }
       onClose();
     } catch (err: any) {
-      setError(err.message || 'Failed to record project expense');
+      setError(err.message || 'Failed to save project expense');
     } finally {
       setLoading(false);
     }
@@ -94,7 +119,9 @@ export const ProjectExpenseModal: React.FC<ProjectExpenseModalProps> = ({
               <Users className="w-5 h-5 stroke-[2.5]" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">Record Site Expense / Wages</h2>
+              <h2 className="text-base font-bold text-slate-900">
+                {isEditing ? 'Edit Site Expense / Wages' : 'Record Site Expense / Wages'}
+              </h2>
               <p className="text-xs text-slate-500">Worker wages, equipment fuel & site petty cash spendings</p>
             </div>
           </div>
@@ -200,18 +227,26 @@ export const ProjectExpenseModal: React.FC<ProjectExpenseModalProps> = ({
           </div>
 
           {/* Row 3: Status, Payment Mode & Voucher No */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-slate-700 font-bold mb-1">Initial Status *</label>
-              <select
-                value={status}
-                onChange={(e) => setStatus(e.target.value as 'unpaid' | 'paid')}
-                className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-900 font-bold focus:outline-none focus:border-amber-500 text-xs shadow-sm"
-              >
-                <option value="unpaid">Pending (Unpaid Bill)</option>
-                <option value="paid">Paid (Paid Today)</option>
-              </select>
+          {hasLockedPartialPayment && existingAmounts && (
+            <div className="p-2.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-[11px] font-medium">
+              Partial payments of <strong className="font-mono">{formatCurrency(existingAmounts.paid)}</strong> already recorded. New pending due will recalculate automatically ({formatCurrency(Math.max(0, (Number(amount) || 0) - existingAmounts.paid))}).
             </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {!hasLockedPartialPayment && (
+              <div>
+                <label className="block text-slate-700 font-bold mb-1">Initial Status *</label>
+                <select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value as 'unpaid' | 'paid')}
+                  className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-900 font-bold focus:outline-none focus:border-amber-500 text-xs shadow-sm"
+                >
+                  <option value="unpaid">Pending (Unpaid Bill)</option>
+                  <option value="paid">Paid (Paid Today)</option>
+                </select>
+              </div>
+            )}
 
             <div>
               <label className="block text-slate-700 font-bold mb-1">Payment Mode</label>
@@ -265,7 +300,7 @@ export const ProjectExpenseModal: React.FC<ProjectExpenseModalProps> = ({
               disabled={loading}
               className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold transition-all shadow-sm disabled:opacity-50"
             >
-              {loading ? 'Recording...' : 'Add Expense'}
+              {loading ? (isEditing ? 'Saving...' : 'Recording...') : (isEditing ? 'Save Changes' : 'Add Expense')}
             </button>
           </div>
         </form>

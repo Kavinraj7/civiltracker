@@ -71,6 +71,10 @@ interface DataContextType {
   deleteVendor: (id: string) => Promise<void>;
 
   addVendorTransaction: (tx: Omit<VendorTransaction, 'id' | 'createdAt' | 'pendingAmount' | 'paymentStatus'> & { paidAmount?: number }) => Promise<string>;
+  updateVendorTransaction: (
+    id: string,
+    updates: Omit<VendorTransaction, 'id' | 'createdAt' | 'pendingAmount' | 'paymentStatus'> & { paidAmount?: number }
+  ) => Promise<void>;
   updateVendorTransactionPayment: (
     id: string,
     additionalPaid: number,
@@ -89,6 +93,7 @@ interface DataContextType {
   deleteClientPayment: (id: string) => Promise<void>;
 
   addProjectExpense: (exp: Omit<ProjectExpense, 'id' | 'createdAt'>) => Promise<string>;
+  updateProjectExpense: (id: string, updates: Omit<ProjectExpense, 'id' | 'createdAt'>) => Promise<void>;
   updateProjectExpenseStatus: (id: string, status: 'paid' | 'unpaid' | 'pending' | 'claimed' | 'completed') => Promise<void>;
   updateProjectExpensePayment: (
     id: string,
@@ -108,6 +113,7 @@ interface DataContextType {
   deleteInternalTransaction: (id: string) => Promise<void>;
 
   addDailyWageEntry: (w: Omit<DailyWageEntry, 'id' | 'createdAt'>) => Promise<string>;
+  updateDailyWageEntry: (id: string, updates: Omit<DailyWageEntry, 'id' | 'createdAt'>) => Promise<void>;
   updateDailyWageStatus: (id: string, status: 'paid' | 'pending' | 'claimed' | 'completed', paymentMode?: string) => Promise<void>;
   updateDailyWagePayment: (
     id: string,
@@ -1036,6 +1042,85 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return id;
   };
 
+  const updateVendorTransaction = async (
+    id: string,
+    updatesInput: Omit<VendorTransaction, 'id' | 'createdAt' | 'pendingAmount' | 'paymentStatus'> & { paidAmount?: number }
+  ) => {
+    const target = vendorTransactions.find((t) => t.id === id);
+    if (!target) return;
+    if (target.paymentStatus === 'claimed') {
+      throw new Error('Claimed vendor bills cannot be edited.');
+    }
+
+    const totalAmount = Math.max(0, roundMoney(updatesInput.totalAmount));
+    const existingHistory = getExistingPaymentHistory(target);
+    const hasLockedPayments =
+      Boolean(target.settledPackageId) ||
+      existingHistory.length > 1 ||
+      existingHistory.some((p) => p.source === 'package' || p.notes !== 'Initial payment with bill');
+
+    let paidAmount: number;
+    let payments: VendorBillPayment[];
+    const nowIso = new Date().toISOString();
+
+    if (hasLockedPayments) {
+      paidAmount = roundMoney(target.paidAmount);
+      if (totalAmount < paidAmount) {
+        throw new Error(`Bill total cannot be less than already paid amount (₹${paidAmount}).`);
+      }
+      payments = existingHistory;
+    } else {
+      const desiredPaid = updatesInput.paidAmount !== undefined ? updatesInput.paidAmount : target.paidAmount;
+      paidAmount = Math.min(totalAmount, Math.max(0, roundMoney(desiredPaid)));
+      payments =
+        paidAmount > 0
+          ? [
+            {
+              id: existingHistory[0]?.id || 'vpay-' + Date.now(),
+              amount: paidAmount,
+              date: updatesInput.date || existingHistory[0]?.date || nowIso.split('T')[0],
+              paymentMode: existingHistory[0]?.paymentMode || 'Bank Transfer',
+              notes: existingHistory[0]?.notes || 'Initial payment with bill',
+              source: 'direct',
+              createdAt: existingHistory[0]?.createdAt || nowIso,
+            },
+          ]
+          : [];
+    }
+
+    const pendingAmount = Math.max(0, roundMoney(totalAmount - paidAmount));
+    const paymentStatus: 'paid' | 'pending' = pendingAmount <= 0 ? 'paid' : 'pending';
+
+    const updates: Partial<VendorTransaction> = {
+      vendorId: updatesInput.vendorId,
+      projectId: updatesInput.projectId,
+      billNumber: updatesInput.billNumber ?? '',
+      date: updatesInput.date,
+      material: updatesInput.material,
+      quantity: updatesInput.quantity,
+      unit: updatesInput.unit,
+      items: updatesInput.items || [],
+      transportVehicleType: updatesInput.transportVehicleType ?? '',
+      transportCharges: updatesInput.transportCharges ?? 0,
+      serviceCharge: updatesInput.serviceCharge ?? 0,
+      notes: updatesInput.notes ?? '',
+      totalAmount,
+      paidAmount,
+      pendingAmount,
+      paymentStatus,
+      payments,
+    };
+
+    setVendorTransactions((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, ...updates } : t))
+    );
+
+    const { db, isConfigured } = initFirebase();
+    if (isConfigured && db) {
+      await setDoc(doc(db, 'vendor_transactions', id), cleanForFirestore(updates), { merge: true });
+    }
+  };
+
   const updateVendorTransactionPayment = async (
     id: string,
     additionalPaid: number,
@@ -1248,6 +1333,89 @@ export function DataProvider({ children }: { children: ReactNode }) {
       await setDoc(doc(db, 'project_expenses', id), cleanForFirestore(newExpense));
     }
     return id;
+  };
+
+  const updateProjectExpense = async (id: string, expData: Omit<ProjectExpense, 'id' | 'createdAt'>) => {
+    const target = projectExpenses.find((e) => e.id === id);
+    if (!target) return;
+    if (target.status === 'claimed') {
+      throw new Error('Claimed expense bills cannot be edited.');
+    }
+
+    const newTotal = Math.max(0, roundMoney(expData.amount));
+    const { paid: existingPaid, pending: existingPending } = getExpenseAmounts(target);
+    const history = getNormalizedPaymentHistory({
+      id: target.id,
+      paidAmount: existingPaid,
+      payments: target.payments,
+      date: target.paidDate || target.date,
+      paymentMode: target.paymentMode,
+      settledPackageId: target.settledPackageId,
+      settledPackageNumber: target.settledPackageNumber,
+      createdAt: target.createdAt,
+    });
+
+    const hasLockedPayments =
+      Boolean(target.settledPackageId) ||
+      history.length > 1 ||
+      (existingPaid > 0 && existingPending > 0);
+
+    const nowIso = new Date().toISOString();
+    let paidAmount: number;
+    let payments: BillPaymentEntry[];
+
+    if (hasLockedPayments) {
+      paidAmount = existingPaid;
+      if (newTotal < paidAmount) {
+        throw new Error(`Expense amount cannot be less than already paid amount (₹${paidAmount}).`);
+      }
+      payments = history;
+    } else {
+      const wantPaid = expData.status === 'paid' || expData.status === 'completed';
+      paidAmount = wantPaid ? newTotal : 0;
+      payments =
+        paidAmount > 0
+          ? [
+            {
+              id: history[0]?.id || 'pay-' + Date.now(),
+              amount: paidAmount,
+              date: expData.paidDate || expData.date || nowIso.split('T')[0],
+              paymentMode: expData.paymentMode || 'Cash',
+              notes: expData.notes || 'Initial direct expense payment',
+              source: 'direct',
+              createdAt: history[0]?.createdAt || nowIso,
+            },
+          ]
+          : [];
+    }
+
+    const pendingAmount = Math.max(0, roundMoney(newTotal - paidAmount));
+    const status: 'paid' | 'pending' = pendingAmount <= 0 ? 'paid' : 'pending';
+
+    const updates: Partial<ProjectExpense> = {
+      projectId: expData.projectId,
+      category: expData.category,
+      amount: newTotal,
+      paidTo: expData.paidTo,
+      date: expData.date,
+      paymentMode: expData.paymentMode,
+      voucherNo: expData.voucherNo ?? '',
+      notes: expData.notes ?? '',
+      paidAmount,
+      pendingAmount,
+      status,
+      payments,
+      paidDate: status === 'paid' ? expData.paidDate || target.paidDate || expData.date || nowIso.split('T')[0] : '',
+    };
+
+    setProjectExpenses((prev) =>
+      prev.map((e) => (e.id === id ? { ...e, ...updates } : e))
+    );
+
+    const { db, isConfigured } = initFirebase();
+    if (isConfigured && db) {
+      await setDoc(doc(db, 'project_expenses', id), cleanForFirestore(updates), { merge: true });
+    }
   };
 
   const updateProjectExpensePayment = async (
@@ -1492,6 +1660,100 @@ export function DataProvider({ children }: { children: ReactNode }) {
       await setDoc(doc(db, 'daily_wages', id), cleanForFirestore(newEntry));
     }
     return id;
+  };
+
+  const updateDailyWageEntry = async (id: string, wageData: Omit<DailyWageEntry, 'id' | 'createdAt'>) => {
+    const target = dailyWages.find((w) => w.id === id);
+    if (!target) return;
+    if (target.status === 'claimed') {
+      throw new Error('Claimed wage bills cannot be edited.');
+    }
+
+    const newTotal = Math.max(0, roundMoney(wageData.totalAmount));
+    const { paid: existingPaid, pending: existingPending } = getWageAmounts(target);
+    const history = getNormalizedPaymentHistory({
+      id: target.id,
+      paidAmount: existingPaid,
+      payments: target.payments,
+      date: target.paidDate || target.date,
+      paymentMode: target.paymentMode,
+      settledPackageId: target.settledPackageId,
+      settledPackageNumber: target.settledPackageNumber,
+      createdAt: target.createdAt,
+    });
+
+    const hasLockedPayments =
+      Boolean(target.settledPackageId) ||
+      history.length > 1 ||
+      (existingPaid > 0 && existingPending > 0);
+
+    const nowIso = new Date().toISOString();
+    let paidAmount: number;
+    let payments: BillPaymentEntry[];
+
+    if (hasLockedPayments) {
+      paidAmount = existingPaid;
+      if (newTotal < paidAmount) {
+        throw new Error(`Wage bill total cannot be less than already paid amount (₹${paidAmount}).`);
+      }
+      payments = history;
+    } else {
+      const wantPaid = wageData.status === 'paid' || wageData.status === 'completed';
+      paidAmount = wantPaid ? newTotal : 0;
+      payments =
+        paidAmount > 0
+          ? [
+            {
+              id: history[0]?.id || 'pay-' + Date.now(),
+              amount: paidAmount,
+              date: wageData.paidDate || wageData.date || nowIso.split('T')[0],
+              paymentMode: wageData.paymentMode || 'Cash',
+              notes: wageData.notes || 'Initial daily wage payment',
+              source: 'direct',
+              createdAt: history[0]?.createdAt || nowIso,
+            },
+          ]
+          : [];
+    }
+
+    const pendingAmount = Math.max(0, roundMoney(newTotal - paidAmount));
+    const status: 'paid' | 'pending' = pendingAmount <= 0 ? 'paid' : 'pending';
+
+    const updates: Partial<DailyWageEntry> = {
+      projectId: wageData.projectId,
+      date: wageData.date,
+      contractorCount: wageData.contractorCount,
+      contractorRate: wageData.contractorRate,
+      contractorTotal: wageData.contractorTotal,
+      maesthriCount: wageData.maesthriCount,
+      maesthriRate: wageData.maesthriRate,
+      maesthriTotal: wageData.maesthriTotal,
+      gentsCount: wageData.gentsCount,
+      gentsRate: wageData.gentsRate,
+      gentsTotal: wageData.gentsTotal,
+      ladiesCount: wageData.ladiesCount,
+      ladiesRate: wageData.ladiesRate,
+      ladiesTotal: wageData.ladiesTotal,
+      extraWorkers: wageData.extraWorkers || [],
+      extraWorkersTotal: wageData.extraWorkersTotal || 0,
+      notes: wageData.notes ?? '',
+      totalAmount: newTotal,
+      paidAmount,
+      pendingAmount,
+      status,
+      payments,
+      paymentMode: status === 'paid' ? wageData.paymentMode || target.paymentMode || 'Cash' : target.paymentMode,
+      paidDate: status === 'paid' ? wageData.paidDate || target.paidDate || wageData.date || nowIso.split('T')[0] : '',
+    };
+
+    setDailyWages((prev) =>
+      prev.map((w) => (w.id === id ? { ...w, ...updates } : w))
+    );
+
+    const { db, isConfigured } = initFirebase();
+    if (isConfigured && db) {
+      await setDoc(doc(db, 'daily_wages', id), cleanForFirestore(updates), { merge: true });
+    }
   };
 
   const updateDailyWagePayment = async (
@@ -2064,6 +2326,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         deleteVendor,
 
         addVendorTransaction,
+        updateVendorTransaction,
         updateVendorTransactionPayment,
         deleteVendorTransactionPayment,
         markVendorTransactionPaid,
@@ -2074,6 +2337,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         deleteClientPayment,
 
         addProjectExpense,
+        updateProjectExpense,
         updateProjectExpenseStatus,
         updateProjectExpensePayment,
         deleteProjectExpensePayment,
@@ -2085,6 +2349,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         deleteInternalTransaction,
 
         addDailyWageEntry,
+        updateDailyWageEntry,
         updateDailyWageStatus,
         updateDailyWagePayment,
         deleteDailyWagePayment,

@@ -51,12 +51,12 @@ export default function Home() {
   if (authLoading) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center space-y-4 p-4">
-        <div className="w-14 h-14 rounded-2xl bg-amber-100 border border-amber-300 flex items-center justify-center animate-pulse">
-          <Building2 className="w-7 h-7 text-amber-600" />
+        <div className="w-16 h-16 rounded-2xl bg-white border border-amber-200 shadow-sm flex items-center justify-center animate-pulse p-2.5">
+          <img src="/platform-icon.png" alt="CIVYX" className="w-full h-full object-contain" />
         </div>
         <div className="flex items-center space-x-2 text-slate-600 text-sm text-center">
           <Loader2 className="w-4 h-4 animate-spin text-amber-600 shrink-0" />
-          <span>Initializing CivilCorp Operations Portal...</span>
+          <span>Initializing CIVYX Operations Portal...</span>
         </div>
       </div>
     );
@@ -71,12 +71,12 @@ export default function Home() {
   if (dataLoading) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center space-y-4 p-4">
-        <div className="w-14 h-14 rounded-2xl bg-amber-100 border border-amber-300 flex items-center justify-center animate-pulse">
-          <Building2 className="w-7 h-7 text-amber-600" />
+        <div className="w-16 h-16 rounded-2xl bg-white border border-amber-200 shadow-sm flex items-center justify-center animate-pulse p-2.5">
+          <img src="/platform-icon.png" alt="CIVYX" className="w-full h-full object-contain" />
         </div>
         <div className="flex items-center space-x-2 text-slate-600 text-sm text-center">
           <Loader2 className="w-4 h-4 animate-spin text-amber-600 shrink-0" />
-          <span>Loading live organization workspace data...</span>
+          <span>Loading live CIVYX workspace data...</span>
         </div>
       </div>
     );
@@ -147,8 +147,8 @@ export default function Home() {
             </button>
 
             <div className="flex items-center gap-2 min-w-0">
-              <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-amber-500 to-amber-600 flex items-center justify-center shadow-sm shrink-0">
-                <Building2 className="w-4 h-4 text-slate-950 stroke-[2.5]" />
+              <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center shadow-xs p-1 shrink-0">
+                <img src="/platform-icon.png" alt="CIVYX" className="w-full h-full object-contain" />
               </div>
               <div className="min-w-0">
                 <div className="text-xs font-extrabold tracking-tight text-slate-900 truncate">
@@ -156,7 +156,7 @@ export default function Home() {
                     ? selectedProject.name
                     : selectedVendor
                       ? selectedVendor.name
-                      : 'CIVILCORP'}
+                      : 'CIVYX'}
                 </div>
                 <div className="text-[10px] font-semibold text-slate-500 truncate">
                   {selectedProject

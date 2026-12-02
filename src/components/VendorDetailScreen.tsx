@@ -15,12 +15,14 @@ import {
   Filter,
   CreditCard,
   CheckCircle2,
-  AlertCircle
+  AlertCircle,
+  Pencil
 } from 'lucide-react';
 import { formatCurrency, formatCompactNumber, formatDate, getVendorAmounts } from '@/lib/utils';
 import { ConfirmDeleteModal } from '@/components/ConfirmDeleteModal';
 import { ConfirmClaimModal } from '@/components/ConfirmClaimModal';
 import { MakePaymentModal } from '@/components/MakePaymentModal';
+import { VendorTransactionModal } from '@/components/VendorTransactionModal';
 
 interface VendorDetailScreenProps {
   vendor: Vendor;
@@ -45,6 +47,7 @@ export const VendorDetailScreen: React.FC<VendorDetailScreenProps> = ({
   const [projectFilter, setProjectFilter] = useState<string>('all');
   const [inchargeFilter, setInchargeFilter] = useState<string>('all');
   const [paymentTargetTx, setPaymentTargetTx] = useState<VendorTransaction | null>(null);
+  const [editingTx, setEditingTx] = useState<VendorTransaction | null>(null);
   const [claimTargetTx, setClaimTargetTx] = useState<VendorTransaction | null>(null);
   const [expandedTxId, setExpandedTxId] = useState<string | null>(null);
   const [isDeletingVendor, setIsDeletingVendor] = useState(false);
@@ -395,6 +398,16 @@ export const VendorDetailScreen: React.FC<VendorDetailScreenProps> = ({
                               </button>
                             )}
 
+                            {!isClaimed && (
+                              <button
+                                onClick={() => setEditingTx(tx)}
+                                className="text-slate-400 hover:text-blue-700 p-1.5 rounded hover:bg-blue-50 transition-colors"
+                                title="Edit vendor bill"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+
                             <button
                               onClick={() => setTxToDelete(tx)}
                               className="text-slate-400 hover:text-rose-600 p-1.5 rounded hover:bg-rose-50 transition-colors"
@@ -467,6 +480,14 @@ export const VendorDetailScreen: React.FC<VendorDetailScreenProps> = ({
           transaction={paymentTargetTx}
           vendorName={vendor.name}
           onClose={() => setPaymentTargetTx(null)}
+        />
+      )}
+
+      {/* Edit Vendor Bill Modal */}
+      {editingTx && (
+        <VendorTransactionModal
+          editingTransaction={editingTx}
+          onClose={() => setEditingTx(null)}
         />
       )}
 

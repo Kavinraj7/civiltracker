@@ -53,14 +53,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = () => {
         
         {/* Brand Header */}
         <div className="text-center">
-          <div className="w-[72px] h-[72px] rounded-2xl bg-gradient-to-tr from-amber-500 to-amber-600 flex items-center justify-center shadow-lg shadow-amber-500/25 mx-auto mb-4">
-            <Building2 className="w-10 h-10 text-slate-950 stroke-[2.5]" />
-          </div>
-          <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight">
-            CIVIL<span className="text-amber-600">CORP</span>
-          </h1>
-          <p className="text-sm text-slate-600 mt-2 font-medium">
-            Civil Engineering & Multi-Site Financial Operations Platform
+          <img
+            src="/platform-logo.png"
+            alt="CIVYX"
+            className="h-14 sm:h-16 w-auto mx-auto object-contain mb-3"
+          />
+          <p className="text-sm text-slate-600 font-medium">
+            CIVYX — Civil Engineering &amp; Multi-Site Financial Operations Platform
           </p>
         </div>
 

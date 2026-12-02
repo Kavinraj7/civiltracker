@@ -4,11 +4,12 @@ import React, { useState, useMemo } from 'react';
 import { useData } from '@/lib/dataContext';
 import { X, Truck, AlertCircle, Plus, Trash2, Calculator } from 'lucide-react';
 import { formatCurrency } from '@/lib/utils';
-import { VendorBillItem } from '@/types';
+import { VendorBillItem, VendorTransaction } from '@/types';
 
 interface VendorTransactionModalProps {
   initialVendorId?: string;
   initialProjectId?: string;
+  editingTransaction?: VendorTransaction;
   onClose: () => void;
 }
 
@@ -25,27 +26,69 @@ interface LineItemRow {
 export const VendorTransactionModal: React.FC<VendorTransactionModalProps> = ({
   initialVendorId,
   initialProjectId,
+  editingTransaction,
   onClose,
 }) => {
-  const { vendors, projects, addVendorTransaction } = useData();
+  const { vendors, projects, addVendorTransaction, updateVendorTransaction } = useData();
+  const isEditing = Boolean(editingTransaction);
+  const hasLockedPayments = Boolean(
+    editingTransaction &&
+    (editingTransaction.settledPackageId ||
+      (editingTransaction.payments?.length || 0) > 1 ||
+      (editingTransaction.payments || []).some((p) => p.source === 'package' || p.notes !== 'Initial payment with bill'))
+  );
 
-  const [vendorId, setVendorId] = useState<string>(initialVendorId || vendors[0]?.id || '');
-  const [projectId, setProjectId] = useState<string>(initialProjectId || projects[0]?.id || '');
-  const [billNumber, setBillNumber] = useState<string>('');
-  const [date, setDate] = useState<string>(new Date().toISOString().split('T')[0]);
-  const [notes, setNotes] = useState<string>('');
+  const [vendorId, setVendorId] = useState<string>(editingTransaction?.vendorId || initialVendorId || vendors[0]?.id || '');
+  const [projectId, setProjectId] = useState<string>(editingTransaction?.projectId || initialProjectId || projects[0]?.id || '');
+  const [billNumber, setBillNumber] = useState<string>(editingTransaction?.billNumber || '');
+  const [date, setDate] = useState<string>(editingTransaction?.date || new Date().toISOString().split('T')[0]);
+  const [notes, setNotes] = useState<string>(editingTransaction?.notes || '');
 
   // Transport and Service Charges
-  const [transportVehicleType, setTransportVehicleType] = useState<string>('');
-  const [transportCharges, setTransportCharges] = useState<string>('');
-  const [serviceCharge, setServiceCharge] = useState<string>('');
+  const [transportVehicleType, setTransportVehicleType] = useState<string>(editingTransaction?.transportVehicleType || '');
+  const [transportCharges, setTransportCharges] = useState<string>(
+    editingTransaction?.transportCharges ? String(editingTransaction.transportCharges) : ''
+  );
+  const [serviceCharge, setServiceCharge] = useState<string>(
+    editingTransaction?.serviceCharge ? String(editingTransaction.serviceCharge) : ''
+  );
 
   // Multi-product items state
-  const [items, setItems] = useState<LineItemRow[]>([
-    { id: 'item-1', material: '', quantity: '1', unit: 'MT', pricePerUnit: '' },
-  ]);
+  const [items, setItems] = useState<LineItemRow[]>(() => {
+    if (editingTransaction?.items && editingTransaction.items.length > 0) {
+      return editingTransaction.items.map((it, idx) => ({
+        id: it.id || `item-edit-${idx}`,
+        material: it.material || '',
+        quantity: String(it.quantity ?? 1),
+        unit: it.unit || 'MT',
+        pricePerUnit: String(it.pricePerUnit ?? 0),
+      }));
+    }
+    if (editingTransaction) {
+      const qty = Number(editingTransaction.quantity) || 1;
+      const netMatTotal = Math.max(
+        0,
+        (Number(editingTransaction.totalAmount) || 0) -
+          (Number(editingTransaction.transportCharges) || 0) -
+          (Number(editingTransaction.serviceCharge) || 0)
+      );
+      const derivedUnitPrice = qty > 0 ? Math.round((netMatTotal / qty) * 100) / 100 : netMatTotal;
+      return [
+        {
+          id: 'item-edit-0',
+          material: editingTransaction.material || '',
+          quantity: String(qty),
+          unit: editingTransaction.unit || 'MT',
+          pricePerUnit: String(derivedUnitPrice),
+        },
+      ];
+    }
+    return [{ id: 'item-1', material: '', quantity: '1', unit: 'MT', pricePerUnit: '' }];
+  });
 
-  const [paidAmount, setPaidAmount] = useState<string>('');
+  const [paidAmount, setPaidAmount] = useState<string>(
+    editingTransaction ? String(editingTransaction.paidAmount ?? 0) : ''
+  );
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -187,13 +230,24 @@ export const VendorTransactionModal: React.FC<VendorTransactionModalProps> = ({
         serviceCharge: numService > 0 ? numService : 0,
         date,
       };
-      if (billNumber.trim()) vtxData.billNumber = billNumber.trim();
-      if (notes.trim()) vtxData.notes = notes.trim();
-
-      await addVendorTransaction(vtxData);
+      if (editingTransaction) {
+        if (hasLockedPayments && totalAmount < Number(editingTransaction.paidAmount || 0)) {
+          setError(`Bill total cannot be less than already paid amount (${formatCurrency(Number(editingTransaction.paidAmount || 0))}).`);
+          setLoading(false);
+          return;
+        }
+        vtxData.billNumber = billNumber.trim();
+        vtxData.notes = notes.trim();
+        vtxData.transportVehicleType = transportVehicleType.trim();
+        await updateVendorTransaction(editingTransaction.id, vtxData);
+      } else {
+        if (billNumber.trim()) vtxData.billNumber = billNumber.trim();
+        if (notes.trim()) vtxData.notes = notes.trim();
+        await addVendorTransaction(vtxData);
+      }
       onClose();
     } catch (err: any) {
-      setError(err.message || 'Failed to record vendor bill');
+      setError(err.message || 'Failed to save vendor bill');
     } finally {
       setLoading(false);
     }
@@ -210,7 +264,9 @@ export const VendorTransactionModal: React.FC<VendorTransactionModalProps> = ({
               <Truck className="w-5 h-5 stroke-[2.5]" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">Record Vendor Bill & Delivery</h2>
+              <h2 className="text-base font-bold text-slate-900">
+                {isEditing ? 'Edit Vendor Bill & Delivery' : 'Record Vendor Bill & Delivery'}
+              </h2>
               <p className="text-xs text-slate-500">
                 Products, quantities, mandatory vehicle & service charges, with automatic total calculation
               </p>
@@ -530,17 +586,23 @@ export const VendorTransactionModal: React.FC<VendorTransactionModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-700 font-bold mb-1">
-                    Amount Paid Now (₹)
+                    {hasLockedPayments ? 'Already Paid (₹)' : 'Amount Paid Now (₹)'}
                   </label>
                   <input
                     type="number"
                     min="0"
                     step="any"
                     value={paidAmount}
+                    disabled={hasLockedPayments}
                     onChange={(e) => setPaidAmount(e.target.value)}
                     placeholder="0.00 (Leave 0 if unpaid)"
-                    className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-900 font-mono font-bold text-xs focus:outline-none focus:border-blue-500 shadow-sm"
+                    className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-900 font-mono font-bold text-xs focus:outline-none focus:border-blue-500 shadow-sm disabled:bg-slate-100 disabled:text-slate-600"
                   />
+                  {hasLockedPayments && (
+                    <span className="text-[10px] text-blue-700 block mt-0.5">
+                      Locked (payments recorded via Make Payment / Ledger).
+                    </span>
+                  )}
                 </div>
                 <div>
                   <span className="block text-slate-700 font-bold mb-1">
@@ -617,7 +679,7 @@ export const VendorTransactionModal: React.FC<VendorTransactionModalProps> = ({
               disabled={loading}
               className="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold transition-all shadow-md shadow-blue-600/20 disabled:opacity-50"
             >
-              {loading ? 'Recording...' : `Record Bill (${formatCurrency(totalAmount)})`}
+              {loading ? (isEditing ? 'Saving...' : 'Recording...') : `${isEditing ? 'Save Changes' : 'Record Bill'} (${formatCurrency(totalAmount)})`}
             </button>
           </div>
         </form>

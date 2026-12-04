@@ -20,6 +20,8 @@ import {
 } from 'lucide-react';
 import { formatCurrency, formatCompactNumber, getWageAmounts, getExpenseAmounts } from '@/lib/utils';
 import { ConfirmDeleteModal } from '@/components/ConfirmDeleteModal';
+import { usePaginatedData } from '@/lib/usePaginatedData';
+import { PaginationControls } from '@/components/PaginationControls';
 
 interface ProjectsViewProps {
   onOpenNewProject: () => void;
@@ -66,6 +68,24 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     const matchesStatus = statusFilter === 'all' || p.status === statusFilter;
     const matchesIncharge = inchargeFilter === 'all' || p.assignedInchargeName === inchargeFilter || p.assignedInchargeId === inchargeFilter;
     return matchesSearch && matchesStatus && matchesIncharge;
+  });
+
+  const isSearchActive = search.trim().length > 0;
+  const {
+    paginatedItems: paginatedProjects,
+    currentPage,
+    setCurrentPage,
+    totalItems,
+    loading: paginationLoading,
+    showPagination,
+  } = usePaginatedData({
+    items: filteredProjects,
+    isSearchActive,
+    collectionName: 'projects',
+    orderByField: 'createdAt',
+    useRemotePagination: currentUserRole !== 'Incharge' && statusFilter === 'all' && inchargeFilter === 'all',
+    pageSize: 10,
+    resetKey: `${statusFilter}:${inchargeFilter}`,
   });
 
   return (
@@ -134,7 +154,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
       {/* Projects Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {filteredProjects.map((p) => {
+        {paginatedProjects.map((p) => {
           // Calculations
           const income = clientPayments
             .filter((cp) => cp.projectId === p.id)
@@ -362,6 +382,17 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           );
         })}
       </div>
+
+      {showPagination && (
+        <PaginationControls
+          currentPage={currentPage}
+          totalItems={totalItems}
+          pageSize={10}
+          loading={paginationLoading}
+          itemLabel="projects"
+          onPageChange={setCurrentPage}
+        />
+      )}
 
       {filteredProjects.length === 0 && (
         <div className="text-center py-12 bg-white border border-slate-200 rounded-2xl">

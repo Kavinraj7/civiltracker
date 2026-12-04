@@ -16,22 +16,26 @@ import { VendorTransactionModal } from '@/components/VendorTransactionModal';
 import { ProjectExpenseModal } from '@/components/ProjectExpenseModal';
 import { InternalTransferModal } from '@/components/InternalTransferModal';
 import { PackagesView } from '@/components/PackagesView';
+import { PartnersView } from '@/components/PartnersView';
+import { PartnerDetailScreen } from '@/components/PartnerDetailScreen';
 import { UsersView } from '@/components/UsersView';
 import { NewUserModal } from '@/components/NewUserModal';
 import { AuthScreen } from '@/components/AuthScreen';
-import { Project, Vendor } from '@/types';
+import { Partner, Project, Vendor } from '@/types';
 import { Building2, Loader2, Menu, ArrowLeftRight, AlertTriangle, RefreshCw } from 'lucide-react';
 
 export default function Home() {
-  const { currentUser, authLoading, dataLoading, firebaseError, refreshFirebase, projects, currentUserRole } = useData();
+  const { currentUser, authLoading, dataLoading, firebaseError, refreshFirebase, projects, partners, currentUserRole } = useData();
 
   // Active view tab
   const [activeTab, setActiveTab] = useState('dashboard');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
-  // Currently opened project screen (null when in standard directory/dashboard)
+  // Currently opened project or partner screen
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const selectedProject = selectedProjectId ? projects.find(p => p.id === selectedProjectId) || null : null;
+  const [selectedPartnerId, setSelectedPartnerId] = useState<string | null>(null);
+  const selectedPartner = selectedPartnerId ? partners.find(p => p.id === selectedPartnerId) || null : null;
 
   // Modal states
   const [isNewProjectOpen, setIsNewProjectOpen] = useState(false);
@@ -107,22 +111,24 @@ export default function Home() {
   const handleTabChange = (tab: string) => {
     setSelectedProjectId(null); // When switching tabs, exit project screen
     setSelectedVendor(null);    // When switching tabs, exit vendor screen
+    setSelectedPartnerId(null); // When switching tabs, exit partner screen
     setActiveTab(tab);
   };
 
-  const currentHighlightTab = selectedProject || selectedVendor ? '' : activeTab;
+  const currentHighlightTab = selectedProject || selectedVendor || selectedPartner ? '' : activeTab;
   const mobileTabs = [
     { id: 'dashboard', label: 'Dashboard' },
     { id: 'projects', label: 'Projects' },
     { id: 'vendors', label: 'Vendors' },
     { id: 'transactions', label: 'Ledger' },
     { id: 'packages', label: 'Packages' },
+    { id: 'partners', label: 'Partners' },
     ...(currentUserRole === 'Owner' ? [{ id: 'users', label: 'Team' }] : []),
   ];
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row text-slate-900 overflow-x-clip">
-      
+
       {/* Left-Side Navigation Sidebar (Drawer on Mobile, Sticky on Desktop) */}
       <Sidebar
         activeTab={currentHighlightTab}
@@ -156,14 +162,18 @@ export default function Home() {
                     ? selectedProject.name
                     : selectedVendor
                       ? selectedVendor.name
-                      : 'CIVYX'}
+                      : selectedPartner
+                        ? selectedPartner.name
+                        : 'CIVYX'}
                 </div>
                 <div className="text-[10px] font-semibold text-slate-500 truncate">
                   {selectedProject
                     ? 'Project Ledger'
                     : selectedVendor
                       ? 'Vendor Profile'
-                      : mobileTabs.find((t) => t.id === activeTab)?.label || 'Operations'}
+                      : selectedPartner
+                        ? 'Partner Profile'
+                        : mobileTabs.find((t) => t.id === activeTab)?.label || 'Operations'}
                 </div>
               </div>
             </div>
@@ -180,11 +190,10 @@ export default function Home() {
               <ArrowLeftRight className="w-4 h-4" />
             </button>
             <span
-              className={`text-[10px] font-bold uppercase px-2 py-1 rounded-lg border ${
-                currentUserRole === 'Owner'
-                  ? 'bg-amber-50 text-amber-900 border-amber-200'
-                  : 'bg-blue-50 text-blue-800 border-blue-200'
-              }`}
+              className={`text-[10px] font-bold uppercase px-2 py-1 rounded-lg border ${currentUserRole === 'Owner'
+                ? 'bg-amber-50 text-amber-900 border-amber-200'
+                : 'bg-blue-50 text-blue-800 border-blue-200'
+                }`}
             >
               {currentUserRole}
             </span>
@@ -200,11 +209,10 @@ export default function Home() {
                 key={tab.id}
                 type="button"
                 onClick={() => handleTabChange(tab.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all shrink-0 ${
-                  isActive
-                    ? 'bg-amber-500 text-slate-950 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                }`}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all shrink-0 ${isActive
+                  ? 'bg-amber-500 text-slate-950 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                  }`}
               >
                 {tab.label}
               </button>
@@ -215,7 +223,7 @@ export default function Home() {
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        
+
         {/* Content Container with Responsive Spacing */}
         <main className="flex-1 p-3.5 sm:p-6 lg:p-8 max-w-[1400px] w-full mx-auto space-y-5 sm:space-y-8 min-w-0">
           {firebaseError && (
@@ -250,6 +258,11 @@ export default function Home() {
               onBack={() => setSelectedVendor(null)}
               onOpenVendorTransaction={handleOpenVendorTransaction}
             />
+          ) : selectedPartner ? (
+            <PartnerDetailScreen
+              partner={selectedPartner}
+              onBack={() => setSelectedPartnerId(null)}
+            />
           ) : (
             <>
               {activeTab === 'dashboard' && (
@@ -276,6 +289,10 @@ export default function Home() {
 
               {activeTab === 'packages' && (
                 <PackagesView />
+              )}
+
+              {activeTab === 'partners' && (
+                <PartnersView onSelectPartner={(p) => setSelectedPartnerId(p.id)} />
               )}
 
               {activeTab === 'vendors' && (

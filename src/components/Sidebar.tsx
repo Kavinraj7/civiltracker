@@ -1,11 +1,11 @@
 'use client';
 
 import React from 'react';
-import { 
-  LayoutDashboard, 
-  FolderKanban, 
-  Truck, 
-  ArrowLeftRight, 
+import {
+  LayoutDashboard,
+  FolderKanban,
+  Truck,
+  ArrowLeftRight,
   ReceiptText,
   Building2,
   Wallet,
@@ -14,6 +14,7 @@ import {
   Users,
   FileSpreadsheet,
   Package,
+  Handshake,
   X
 } from 'lucide-react';
 import { useData } from '@/lib/dataContext';
@@ -34,14 +35,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isMobileOpen = false,
   onCloseMobile,
 }) => {
-  const { 
-    projects, 
-    vendors, 
+  const {
+    projects,
+    vendors,
     packages,
+    partners,
     appUsers,
     currentUserRole,
     currentUser,
-    logout 
+    logout
   } = useData();
 
   const unpaidPackagesCount = packages.filter((p) => p.status === 'unpaid').length;
@@ -77,15 +79,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: Package,
       badge: unpaidPackagesCount > 0 ? unpaidPackagesCount.toString() : null,
     },
+    {
+      id: 'partners',
+      label: 'Partners',
+      icon: Handshake,
+      badge: partners.length > 0 ? partners.length.toString() : null,
+    },
     ...(currentUserRole === 'Owner'
       ? [
-          {
-            id: 'users',
-            label: 'Team & Incharges',
-            icon: Users,
-            badge: appUsers.length.toString(),
-          },
-        ]
+        {
+          id: 'users',
+          label: 'Team & Incharges',
+          icon: Users,
+          badge: appUsers.length.toString(),
+        },
+      ]
       : []),
   ];
 
@@ -100,14 +108,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-72 max-w-[85vw] lg:w-64 lg:sticky lg:top-0 bg-white border-r border-slate-200 flex flex-col justify-between shrink-0 h-screen p-5 overflow-y-auto transition-transform duration-200 ease-out print:hidden ${
-          isMobileOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full lg:translate-x-0'
-        }`}
+        className={`fixed inset-y-0 left-0 z-40 w-72 max-w-[85vw] lg:w-64 lg:sticky lg:top-0 bg-white border-r border-slate-200 flex flex-col justify-between shrink-0 h-screen p-5 overflow-y-auto transition-transform duration-200 ease-out print:hidden ${isMobileOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full lg:translate-x-0'
+          }`}
       >
-        
+
         {/* Brand & Main Navigation */}
         <div className="space-y-6">
-          
+
           {/* Organisation Brand Header */}
           <div className="flex items-center justify-between gap-2 px-1 pb-4 border-b border-slate-100">
             <div className="min-w-0">
@@ -148,11 +155,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     setActiveTab(item.id);
                     onCloseMobile?.();
                   }}
-                  className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all ${
-                    isActive
-                      ? 'bg-amber-500 text-slate-950 font-bold shadow-sm shadow-amber-500/20'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                  }`}
+                  className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all ${isActive
+                    ? 'bg-amber-500 text-slate-950 font-bold shadow-sm shadow-amber-500/20'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                    }`}
                 >
                   <div className="flex items-center space-x-3">
                     <Icon className={`w-4 h-4 ${isActive ? 'text-slate-950 stroke-[2.5]' : 'text-slate-500'}`} />
@@ -160,11 +166,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </div>
                   {item.badge && (
                     <span
-                      className={`text-xs px-2 py-0.5 rounded-full font-semibold ${
-                        isActive
-                          ? 'bg-slate-950/15 text-slate-950'
-                          : 'bg-slate-100 text-slate-500 border border-slate-200'
-                      }`}
+                      className={`text-xs px-2 py-0.5 rounded-full font-semibold ${isActive
+                        ? 'bg-slate-950/15 text-slate-950'
+                        : 'bg-slate-100 text-slate-500 border border-slate-200'
+                        }`}
                     >
                       {item.badge}
                     </span>
@@ -192,7 +197,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Bottom Profile Section */}
         <div className="pt-4 border-t border-slate-200 mt-4">
-          
+
           {/* Admin User info & Logout */}
           {currentUser && (
             <div className="flex items-center justify-between px-1">
@@ -206,11 +211,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <ShieldCheck className="w-3 h-3 text-amber-600 shrink-0" />
                   </div>
                   <div className="flex items-center gap-1.5 mt-0.5">
-                    <span className={`text-[10px] font-bold uppercase px-1.5 py-0.2 rounded ${
-                      currentUserRole === 'Owner'
-                        ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                        : 'bg-blue-100 text-blue-800 border border-blue-300'
-                    }`}>
+                    <span className={`text-[10px] font-bold uppercase px-1.5 py-0.2 rounded ${currentUserRole === 'Owner'
+                      ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                      : 'bg-blue-100 text-blue-800 border border-blue-300'
+                      }`}>
                       {currentUserRole}
                     </span>
                   </div>

@@ -237,6 +237,9 @@ export interface BillingPackage {
   vendorPackageAmounts?: Record<string, number>;
   totalWagesAmount: number;
   totalExpensesAmount: number;
+  subtotalAmount?: number;
+  serviceChargePercent?: number;
+  serviceChargeAmount?: number;
   grandTotal: number;
 
   // Package payment/claim status
@@ -244,6 +247,26 @@ export interface BillingPackage {
   paidAt?: string;
   claimedAt?: string;
   notes?: string;
+}
+
+export interface Partner {
+  id: string;
+  name: string;
+  phone?: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface PartnerTransaction {
+  id: string;
+  partnerId: string;
+  projectId?: string;
+  projectName: string;
+  date: string;
+  type: 'income' | 'spending';
+  amount: number;
+  notes?: string;
+  createdAt: string;
 }
 
 export interface UserRole {

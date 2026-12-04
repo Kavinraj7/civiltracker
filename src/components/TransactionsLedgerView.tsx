@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import { formatCurrency, formatDate, getVendorAmounts, getWageAmounts, getExpenseAmounts, BillStatusLabel } from '@/lib/utils';
 import { ConfirmDeleteModal } from '@/components/ConfirmDeleteModal';
+import { usePaginatedData } from '@/lib/usePaginatedData';
+import { PaginationControls } from '@/components/PaginationControls';
 
 export const TransactionsLedgerView: React.FC = () => {
   const {
@@ -347,6 +349,32 @@ export const TransactionsLedgerView: React.FC = () => {
     0
   );
 
+  const isSearchActive = search.trim().length > 0;
+  const {
+    paginatedItems: paginatedLedgerItems,
+    currentPage,
+    setCurrentPage,
+    totalItems,
+    loading: paginationLoading,
+    showPagination,
+  } = usePaginatedData({
+    items: filteredList,
+    isSearchActive,
+    collectionName:
+      typeFilter === 'income'
+        ? 'client_payments'
+        : typeFilter === 'internal'
+          ? 'internal_transactions'
+          : undefined,
+    orderByField: 'createdAt',
+    useRemotePagination:
+      (typeFilter === 'income' || typeFilter === 'internal') &&
+      projectFilter === 'all' &&
+      packageFilter === 'all',
+    pageSize: 10,
+    resetKey: `${typeFilter}:${packageFilter}:${projectFilter}`,
+  });
+
   const isIndividualPaymentRow =
     itemToDelete?.rawType === 'vendor_payment' ||
     itemToDelete?.rawType === 'wage_payment' ||
@@ -528,7 +556,7 @@ export const TransactionsLedgerView: React.FC = () => {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {filteredList.map((item) => {
+            {paginatedLedgerItems.map((item) => {
               const proj = projects.find((p) => p.id === item.projectId);
 
               let badgeStyle = 'bg-slate-100 text-slate-700 border border-slate-200';
@@ -639,6 +667,19 @@ export const TransactionsLedgerView: React.FC = () => {
         {filteredList.length === 0 && (
           <div className="text-center py-12 text-slate-400 text-xs">
             No transactions match the selected criteria.
+          </div>
+        )}
+
+        {showPagination && (
+          <div className="p-3 border-t border-slate-200 bg-slate-50/40">
+            <PaginationControls
+              currentPage={currentPage}
+              totalItems={totalItems}
+              pageSize={10}
+              loading={paginationLoading}
+              itemLabel="entries"
+              onPageChange={setCurrentPage}
+            />
           </div>
         )}
       </div>

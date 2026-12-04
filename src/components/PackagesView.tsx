@@ -27,6 +27,8 @@ import { ConfirmClaimModal } from '@/components/ConfirmClaimModal';
 import { DailyWageModal } from '@/components/DailyWageModal';
 import { ProjectExpenseModal } from '@/components/ProjectExpenseModal';
 import { VendorTransactionModal } from '@/components/VendorTransactionModal';
+import { usePaginatedData } from '@/lib/usePaginatedData';
+import { PaginationControls } from '@/components/PaginationControls';
 
 export const PackagesView: React.FC = () => {
   const {
@@ -58,6 +60,7 @@ export const PackagesView: React.FC = () => {
   const [startDate, setStartDate] = useState<string>(defaultStart);
   const [endDate, setEndDate] = useState<string>(defaultEnd);
   const [packageTitle, setPackageTitle] = useState<string>('');
+  const [serviceChargePercent, setServiceChargePercent] = useState<string>('10');
   const [createLoading, setCreateLoading] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
@@ -88,6 +91,7 @@ export const PackagesView: React.FC = () => {
   const [reportStartDate, setReportStartDate] = useState<string>(defaultStart);
   const [reportEndDate, setReportEndDate] = useState<string>(defaultEnd);
   const [reportIncludeClaimed, setReportIncludeClaimed] = useState<boolean>(false);
+  const [reportServiceChargePercent, setReportServiceChargePercent] = useState<string>('10');
 
   // Filter preview bills for Create Modal (Includes Pending AND Paid bills; excludes Claimed bills)
   const previewData = useMemo(() => {
@@ -131,7 +135,10 @@ export const PackagesView: React.FC = () => {
     });
     const totalWages = eligibleWages.reduce((s, w) => s + (Number(w.totalAmount) || 0), 0);
     const totalExpenses = eligibleExpenses.reduce((s, e) => s + (Number(e.amount) || 0), 0);
-    const grandTotal = Math.round((totalVendor + totalWages + totalExpenses) * 100) / 100;
+    const subtotalAmount = Math.round((totalVendor + totalWages + totalExpenses) * 100) / 100;
+    const scPercent = Math.max(0, Number(serviceChargePercent) || 0);
+    const serviceChargeAmount = Math.round((subtotalAmount * (scPercent / 100)) * 100) / 100;
+    const grandTotal = Math.round((subtotalAmount + serviceChargeAmount) * 100) / 100;
 
     return {
       currentProject,
@@ -142,9 +149,12 @@ export const PackagesView: React.FC = () => {
       totalVendor,
       totalWages,
       totalExpenses,
+      subtotalAmount,
+      serviceChargePercent: scPercent,
+      serviceChargeAmount,
       grandTotal,
     };
-  }, [selectedProjectId, startDate, endDate, vendorTransactions, dailyWages, projectExpenses, projects]);
+  }, [selectedProjectId, startDate, endDate, serviceChargePercent, vendorTransactions, dailyWages, projectExpenses, projects]);
 
   // Filter preview bills for Download Report Modal (Pending + Paid; excludes Claimed unless checked)
   const reportPreview = useMemo(() => {
@@ -187,6 +197,12 @@ export const PackagesView: React.FC = () => {
     const totalVendor = eligibleVendorBills.reduce((s, v) => s + (Number(v.totalAmount) || 0), 0);
     const totalWages = eligibleWages.reduce((s, w) => s + (Number(w.totalAmount) || 0), 0);
     const totalExpenses = eligibleExpenses.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+    const subtotalAll = Math.round((totalVendor + totalWages + totalExpenses) * 100) / 100;
+    const reportScPercent = Math.max(0, Number(reportServiceChargePercent) || 0);
+    const reportServiceChargeAmount =
+      reportBillType === 'all'
+        ? Math.round((subtotalAll * (reportScPercent / 100)) * 100) / 100
+        : 0;
 
     let activeCount = 0;
     let activeTotal = 0;
@@ -202,7 +218,7 @@ export const PackagesView: React.FC = () => {
       activeTotal = totalExpenses;
     } else {
       activeCount = eligibleVendorBills.length + eligibleWages.length + eligibleExpenses.length;
-      activeTotal = totalVendor + totalWages + totalExpenses;
+      activeTotal = Math.round((subtotalAll + reportServiceChargeAmount) * 100) / 100;
     }
 
     return {
@@ -213,11 +229,14 @@ export const PackagesView: React.FC = () => {
       totalVendor,
       totalWages,
       totalExpenses,
-      grandTotal: totalVendor + totalWages + totalExpenses,
+      subtotalAmount: subtotalAll,
+      serviceChargePercent: reportBillType === 'all' ? reportScPercent : 0,
+      serviceChargeAmount: reportServiceChargeAmount,
+      grandTotal: Math.round((subtotalAll + reportServiceChargeAmount) * 100) / 100,
       activeCount,
       activeTotal,
     };
-  }, [reportProjectId, reportStartDate, reportEndDate, reportBillType, reportIncludeClaimed, vendorTransactions, dailyWages, projectExpenses, projects]);
+  }, [reportProjectId, reportStartDate, reportEndDate, reportBillType, reportIncludeClaimed, reportServiceChargePercent, vendorTransactions, dailyWages, projectExpenses, projects]);
 
   // Package Table Filter States
   const [projectFilter, setProjectFilter] = useState<string>('all');
@@ -246,6 +265,23 @@ export const PackagesView: React.FC = () => {
 
   const totalUnclaimedAmount = unclaimedPackages.reduce((s, p) => s + (Number(p.grandTotal) || 0), 0);
   const totalClaimedAmount = claimedPackages.reduce((s, p) => s + (Number(p.grandTotal) || 0), 0);
+
+  const {
+    paginatedItems: paginatedPackages,
+    currentPage,
+    setCurrentPage,
+    totalItems: paginatedTotalPackages,
+    loading: paginationLoading,
+    showPagination,
+  } = usePaginatedData({
+    items: filteredPackages,
+    collectionName: 'packages',
+    orderByField: 'createdAt',
+    whereEquals: projectFilter !== 'all' ? [{ field: 'projectId', value: projectFilter }] : undefined,
+    useRemotePagination: currentUserRole !== 'Incharge' && inchargeFilter === 'all',
+    pageSize: 10,
+    resetKey: `${projectFilter}:${inchargeFilter}`,
+  });
 
   // Create Package Action
   const handleCreatePackage = async (autoDownloadExcel: boolean = true) => {
@@ -276,6 +312,9 @@ export const PackagesView: React.FC = () => {
         vendorPackageAmounts: previewData.vendorPackageAmounts,
         totalWagesAmount: previewData.totalWages,
         totalExpensesAmount: previewData.totalExpenses,
+        subtotalAmount: previewData.subtotalAmount,
+        serviceChargePercent: previewData.serviceChargePercent,
+        serviceChargeAmount: previewData.serviceChargeAmount,
         grandTotal: previewData.grandTotal,
       });
 
@@ -291,11 +330,14 @@ export const PackagesView: React.FC = () => {
           projects,
           vendors,
           vendorPackageAmounts: previewData.vendorPackageAmounts,
+          serviceChargePercent: previewData.serviceChargePercent,
+          serviceChargeAmount: previewData.serviceChargeAmount,
         });
       }
 
       setIsCreateOpen(false);
       setPackageTitle('');
+      setServiceChargePercent('10');
     } catch (err: any) {
       setCreateError(err.message || 'Failed to create billing package');
     } finally {
@@ -321,6 +363,8 @@ export const PackagesView: React.FC = () => {
       projects,
       vendors,
       vendorPackageAmounts: pkg.vendorPackageAmounts,
+      serviceChargePercent: pkg.serviceChargePercent ?? 0,
+      serviceChargeAmount: pkg.serviceChargeAmount ?? 0,
     });
   };
 
@@ -363,6 +407,8 @@ export const PackagesView: React.FC = () => {
       projects,
       vendors,
       billType: reportBillType,
+      serviceChargePercent: reportBillType === 'all' ? reportPreview.serviceChargePercent : 0,
+      serviceChargeAmount: reportBillType === 'all' ? reportPreview.serviceChargeAmount : 0,
     });
 
     setIsDownloadReportOpen(false);
@@ -561,7 +607,7 @@ export const PackagesView: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredPackages.map((pkg) => {
+                {paginatedPackages.map((pkg) => {
                   const proj = projects.find((p) => p.id === pkg.projectId);
                   const isClaimed = isPackageClaimed(pkg);
 
@@ -596,7 +642,12 @@ export const PackagesView: React.FC = () => {
                       </td>
 
                       <td className="py-3.5 px-4 font-mono font-bold text-sm text-slate-900 text-right whitespace-nowrap">
-                        {formatCurrency(pkg.grandTotal)}
+                        <div>{formatCurrency(pkg.grandTotal)}</div>
+                        {Number(pkg.serviceChargeAmount) > 0 && (
+                          <div className="text-[10px] font-semibold text-blue-700">
+                            incl. {pkg.serviceChargePercent ?? 10}% SC ({formatCurrency(pkg.serviceChargeAmount || 0)})
+                          </div>
+                        )}
                       </td>
 
                       <td className="py-3.5 px-4 whitespace-nowrap text-center">
@@ -669,6 +720,18 @@ export const PackagesView: React.FC = () => {
                 })}
               </tbody>
             </table>
+            {showPagination && (
+              <div className="p-3 border-t border-slate-200 bg-slate-50/40">
+                <PaginationControls
+                  currentPage={currentPage}
+                  totalItems={paginatedTotalPackages}
+                  pageSize={10}
+                  loading={paginationLoading}
+                  itemLabel="packages"
+                  onPageChange={setCurrentPage}
+                />
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -825,18 +888,52 @@ export const PackagesView: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Grand Total Bar */}
-                  <div className="p-3 bg-slate-900 text-white rounded-xl flex items-center justify-between">
+                  {/* Service Charge (%) Input */}
+                  <div className="p-3 bg-white border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
-                      <span className="text-[11px] uppercase tracking-wider text-slate-400 font-bold block">
-                        Calculated Package Total:
-                      </span>
-                      <span className="text-[10px] text-slate-400">
-                        Sum of all {previewData.wages.length + previewData.vendorBills.length + previewData.expenses.length} bills in this period
+                      <label htmlFor="pkg-service-charge-pct" className="block font-bold text-slate-900 text-xs">
+                        Service Charge (%)
+                      </label>
+                      <span className="text-[10px] text-slate-500">
+                        Calculated from Calculated Package Total (default 10%, editable)
                       </span>
                     </div>
-                    <div className="text-xl font-bold font-mono text-amber-400">
-                      {formatCurrency(previewData.grandTotal)}
+                    <div className="flex items-center gap-2 shrink-0">
+                      <input
+                        id="pkg-service-charge-pct"
+                        type="number"
+                        min="0"
+                        step="any"
+                        value={serviceChargePercent}
+                        onChange={(e) => setServiceChargePercent(e.target.value)}
+                        className="w-24 px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-right font-mono font-bold text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+                      />
+                      <span className="font-bold text-slate-600">%</span>
+                      <span className="text-xs font-mono font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-lg">
+                        + {formatCurrency(previewData.serviceChargeAmount)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Grand Total Bar */}
+                  <div className="p-3.5 bg-slate-900 text-white rounded-xl space-y-2">
+                    <div className="flex items-center justify-between text-xs text-slate-300">
+                      <span>Calculated Package Total ({previewData.wages.length + previewData.vendorBills.length + previewData.expenses.length} bills):</span>
+                      <span className="font-mono font-bold text-white">{formatCurrency(previewData.subtotalAmount)}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs text-blue-300">
+                      <span>Service Charge ({previewData.serviceChargePercent}%):</span>
+                      <span className="font-mono font-bold">+ {formatCurrency(previewData.serviceChargeAmount)}</span>
+                    </div>
+                    <div className="pt-2 border-t border-slate-800 flex items-center justify-between">
+                      <div>
+                        <span className="text-[11px] uppercase tracking-wider text-slate-400 font-bold block">
+                          Grand Total (Incl. Service Charge):
+                        </span>
+                      </div>
+                      <div className="text-xl font-bold font-mono text-amber-400">
+                        {formatCurrency(previewData.grandTotal)}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -882,7 +979,11 @@ export const PackagesView: React.FC = () => {
                   <h2 className="text-base font-bold text-slate-900">{viewingPackage.title}</h2>
                 </div>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Period: {formatDate(viewingPackage.startDate)} to {formatDate(viewingPackage.endDate)} • Grand Total: <strong className="text-slate-900 font-mono">{formatCurrency(viewingPackage.grandTotal)}</strong>
+                  Period: {formatDate(viewingPackage.startDate)} to {formatDate(viewingPackage.endDate)}
+                  {Number(viewingPackage.serviceChargeAmount) > 0 && (
+                    <> • Subtotal: <strong className="text-slate-700 font-mono">{formatCurrency(viewingPackage.subtotalAmount ?? (viewingPackage.grandTotal - (viewingPackage.serviceChargeAmount || 0)))}</strong> + Service Charge ({viewingPackage.serviceChargePercent ?? 10}%): <strong className="text-blue-700 font-mono">{formatCurrency(viewingPackage.serviceChargeAmount || 0)}</strong></>
+                  )}
+                  {' '}• Grand Total: <strong className="text-slate-900 font-mono">{formatCurrency(viewingPackage.grandTotal)}</strong>
                 </p>
               </div>
 
@@ -1443,6 +1544,29 @@ export const PackagesView: React.FC = () => {
                 </label>
               </div>
 
+              {reportBillType === 'all' && (
+                <div className="p-3 bg-white border border-slate-200 rounded-xl flex items-center justify-between gap-3">
+                  <div>
+                    <label htmlFor="report-service-charge-pct" className="block text-xs font-bold text-slate-900">
+                      Service Charge (%)
+                    </label>
+                    <span className="text-[11px] text-slate-500">Added above Grand Total in Excel Summary &amp; Receipt</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <input
+                      id="report-service-charge-pct"
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={reportServiceChargePercent}
+                      onChange={(e) => setReportServiceChargePercent(e.target.value)}
+                      className="w-20 px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-right font-mono font-bold text-xs text-slate-900 focus:outline-none focus:border-emerald-500"
+                    />
+                    <span className="font-bold text-slate-600">%</span>
+                  </div>
+                </div>
+              )}
+
               {/* Live Matching Summary Card */}
               {reportPreview && (
                 <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
@@ -1450,8 +1574,20 @@ export const PackagesView: React.FC = () => {
                     <span>Matching Records ({reportIncludeClaimed ? 'All Bills incl. Claimed' : 'Pending & Paid Only'}):</span>
                     <span className="font-mono text-emerald-700">{reportPreview.activeCount} record{reportPreview.activeCount === 1 ? '' : 's'}</span>
                   </div>
+                  {reportBillType === 'all' && (
+                    <>
+                      <div className="flex items-center justify-between text-slate-600 text-xs">
+                        <span>Calculated Package Total:</span>
+                        <span className="font-mono font-bold text-slate-800">{formatCurrency(reportPreview.subtotalAmount)}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-blue-700 text-xs">
+                        <span>Service Charge ({reportPreview.serviceChargePercent}%):</span>
+                        <span className="font-mono font-bold">+ {formatCurrency(reportPreview.serviceChargeAmount)}</span>
+                      </div>
+                    </>
+                  )}
                   <div className="flex items-center justify-between text-slate-700 font-bold pt-1 border-t border-slate-200">
-                    <span>Category Total Amount:</span>
+                    <span>Grand Total Amount:</span>
                     <span className="font-mono text-slate-900 text-sm">{formatCurrency(reportPreview.activeTotal)}</span>
                   </div>
                 </div>

@@ -3,14 +3,14 @@
 import React, { useState } from 'react';
 import { useData } from '@/lib/dataContext';
 import { getActiveFirebaseConfig, FirebaseClientConfig } from '@/lib/firebase';
-import { 
-  X, 
-  Database, 
-  ShieldCheck, 
-  Copy, 
-  Check, 
-  Download, 
-  Upload, 
+import {
+  X,
+  Database,
+  ShieldCheck,
+  Copy,
+  Check,
+  Download,
+  Upload,
   RotateCcw,
   KeyRound,
   ExternalLink
@@ -21,12 +21,12 @@ interface FirebaseConfigModalProps {
 }
 
 export const FirebaseConfigModal: React.FC<FirebaseConfigModalProps> = ({ onClose }) => {
-  const { 
-    isFirebaseActive, 
-    refreshFirebase, 
-    clearAllData, 
-    exportBackupJSON, 
-    importBackupJSON 
+  const {
+    isFirebaseActive,
+    refreshFirebase,
+    clearAllData,
+    exportBackupJSON,
+    importBackupJSON
   } = useData();
 
   const currentConfig = getActiveFirebaseConfig();
@@ -135,7 +135,7 @@ service cloud.firestore {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm overflow-y-auto">
       <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden my-auto max-h-[92vh] flex flex-col text-slate-900">
-        
+
         {/* Header */}
         <div className="p-5 border-b border-slate-200 flex items-center justify-between bg-white">
           <div className="flex items-center space-x-2.5">
@@ -158,16 +158,14 @@ service cloud.firestore {
 
         {/* Modal Body */}
         <div className="p-6 overflow-y-auto space-y-6 text-xs">
-          
+
           {/* Status Banner */}
-          <div className={`p-4 rounded-xl border flex items-start gap-3.5 ${
-            isFirebaseActive
-              ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-              : 'bg-amber-50 border-amber-300 text-amber-950'
-          }`}>
-            <div className={`w-3 h-3 rounded-full mt-0.5 shrink-0 ${
-              isFirebaseActive ? 'bg-emerald-600 animate-pulse' : 'bg-amber-500'
-            }`} />
+          <div className={`p-4 rounded-xl border flex items-start gap-3.5 ${isFirebaseActive
+            ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+            : 'bg-amber-50 border-amber-300 text-amber-950'
+            }`}>
+            <div className={`w-3 h-3 rounded-full mt-0.5 shrink-0 ${isFirebaseActive ? 'bg-emerald-600 animate-pulse' : 'bg-amber-500'
+              }`} />
             <div>
               <div className="font-bold text-sm">
                 {isFirebaseActive ? 'Connected to Firebase Cloud' : 'Running in Local / Standalone Mode'}
@@ -297,7 +295,7 @@ service cloud.firestore {
 
           {/* Quick Copy Snippets */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            
+
             {/* .env.local helper */}
             <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
               <div className="flex items-center justify-between">

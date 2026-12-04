@@ -44,13 +44,10 @@ export const VendorTransactionModal: React.FC<VendorTransactionModalProps> = ({
   const [date, setDate] = useState<string>(editingTransaction?.date || new Date().toISOString().split('T')[0]);
   const [notes, setNotes] = useState<string>(editingTransaction?.notes || '');
 
-  // Transport and Service Charges
+  // Transport Charges
   const [transportVehicleType, setTransportVehicleType] = useState<string>(editingTransaction?.transportVehicleType || '');
   const [transportCharges, setTransportCharges] = useState<string>(
     editingTransaction?.transportCharges ? String(editingTransaction.transportCharges) : ''
-  );
-  const [serviceCharge, setServiceCharge] = useState<string>(
-    editingTransaction?.serviceCharge ? String(editingTransaction.serviceCharge) : ''
   );
 
   // Multi-product items state
@@ -69,8 +66,7 @@ export const VendorTransactionModal: React.FC<VendorTransactionModalProps> = ({
       const netMatTotal = Math.max(
         0,
         (Number(editingTransaction.totalAmount) || 0) -
-          (Number(editingTransaction.transportCharges) || 0) -
-          (Number(editingTransaction.serviceCharge) || 0)
+          (Number(editingTransaction.transportCharges) || 0)
       );
       const derivedUnitPrice = qty > 0 ? Math.round((netMatTotal / qty) * 100) / 100 : netMatTotal;
       return [
@@ -129,8 +125,7 @@ export const VendorTransactionModal: React.FC<VendorTransactionModalProps> = ({
   }, [items]);
 
   const numTransport = Number(transportCharges) || 0;
-  const numService = Number(serviceCharge) || 0;
-  const totalAmount = materialsSubtotal + numTransport + numService;
+  const totalAmount = materialsSubtotal + numTransport;
   const numPaid = Number(paidAmount) || 0;
   const pendingAmount = Math.max(0, totalAmount - numPaid);
 
@@ -166,17 +161,13 @@ export const VendorTransactionModal: React.FC<VendorTransactionModalProps> = ({
       }
     }
 
-    // Vehicle and Service Charge are strictly mandatory
+    // Vehicle & Transport Charge are mandatory
     if (!transportVehicleType.trim()) {
       setError('Transport Vehicle Type is required (e.g. Tipper Lorry, Tractor, Tata Ace)');
       return;
     }
     if (transportCharges.trim() === '' || isNaN(Number(transportCharges))) {
       setError('Transport Charges (₹) is required (enter 0 if free / included)');
-      return;
-    }
-    if (serviceCharge.trim() === '' || isNaN(Number(serviceCharge))) {
-      setError('Service Charge (₹) is required (enter 0 if not applicable)');
       return;
     }
 
@@ -227,7 +218,7 @@ export const VendorTransactionModal: React.FC<VendorTransactionModalProps> = ({
         items: structuredItems,
         transportVehicleType: transportVehicleType.trim() || undefined,
         transportCharges: numTransport > 0 ? numTransport : 0,
-        serviceCharge: numService > 0 ? numService : 0,
+        serviceCharge: 0,
         date,
       };
       if (editingTransaction) {
@@ -268,7 +259,7 @@ export const VendorTransactionModal: React.FC<VendorTransactionModalProps> = ({
                 {isEditing ? 'Edit Vendor Bill & Delivery' : 'Record Vendor Bill & Delivery'}
               </h2>
               <p className="text-xs text-slate-500">
-                Products, quantities, mandatory vehicle & service charges, with automatic total calculation
+                Products, quantities, and transport charges with automatic total calculation
               </p>
             </div>
           </div>
@@ -494,13 +485,13 @@ export const VendorTransactionModal: React.FC<VendorTransactionModalProps> = ({
             </div>
           </div>
 
-          {/* Transport & Additional Charges Section */}
+          {/* Transport Charges Section */}
           <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
             <div className="flex items-center justify-between border-b border-slate-200 pb-2">
               <div className="flex items-center gap-2">
                 <Truck className="w-4 h-4 text-blue-600" />
                 <span className="font-bold text-slate-900 text-xs uppercase tracking-wide">
-                  Transport & Service Charges
+                  Transport Charges
                 </span>
               </div>
               <span className="text-[11px] text-slate-500">
@@ -508,7 +499,7 @@ export const VendorTransactionModal: React.FC<VendorTransactionModalProps> = ({
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {/* Transport Vehicle Type */}
               <div>
                 <label className="block text-slate-700 font-bold mb-1 text-[11px]">
@@ -550,30 +541,13 @@ export const VendorTransactionModal: React.FC<VendorTransactionModalProps> = ({
                   className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-900 font-mono font-bold focus:outline-none focus:border-blue-500 text-xs"
                 />
               </div>
-
-              {/* Service Charge */}
-              <div>
-                <label className="block text-slate-700 font-bold mb-1 text-[11px]">
-                  Service Charge (₹) *
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  value={serviceCharge}
-                  onChange={(e) => setServiceCharge(e.target.value)}
-                  placeholder="0.00"
-                  required
-                  className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-900 font-mono font-bold focus:outline-none focus:border-blue-500 text-xs"
-                />
-              </div>
             </div>
 
-            {(numTransport > 0 || numService > 0) && (
+            {numTransport > 0 && (
               <div className="flex items-center justify-between pt-1 text-[11px] text-slate-600 border-t border-slate-200">
                 <span>Materials Subtotal: <strong className="font-mono text-slate-800">{formatCurrency(materialsSubtotal)}</strong></span>
                 <span className="text-blue-700 font-medium">
-                  + Transport: {formatCurrency(numTransport)} | + Service: {formatCurrency(numService)}
+                  + Transport: {formatCurrency(numTransport)}
                 </span>
               </div>
             )}
@@ -655,10 +629,6 @@ export const VendorTransactionModal: React.FC<VendorTransactionModalProps> = ({
                   <div className="flex justify-between">
                     <span>Transport ({transportVehicleType || 'Vehicle'}):</span>
                     <span className="font-mono text-slate-200">{formatCurrency(numTransport)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Direct Service Charge:</span>
-                    <span className="font-mono text-slate-200">{formatCurrency(numService)}</span>
                   </div>
                 </div>
               </div>

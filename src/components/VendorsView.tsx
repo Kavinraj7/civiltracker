@@ -14,6 +14,8 @@ import {
 } from 'lucide-react';
 import { formatCompactNumber } from '@/lib/utils';
 import { ConfirmDeleteModal } from '@/components/ConfirmDeleteModal';
+import { usePaginatedData } from '@/lib/usePaginatedData';
+import { PaginationControls } from '@/components/PaginationControls';
 
 interface VendorsViewProps {
   onOpenNewVendor: () => void;
@@ -65,6 +67,24 @@ export const VendorsView: React.FC<VendorsViewProps> = ({
         : vendorTransactions.some((tx) => tx.vendorId === v.id && activeProjectIds.has(tx.projectId));
 
     return matchesSearch && matchesCat && matchesIncharge;
+  });
+
+  const isSearchActive = search.trim().length > 0;
+  const {
+    paginatedItems: paginatedVendors,
+    currentPage,
+    setCurrentPage,
+    totalItems,
+    loading: paginationLoading,
+    showPagination,
+  } = usePaginatedData({
+    items: filteredVendors,
+    isSearchActive,
+    collectionName: 'vendors',
+    orderByField: 'createdAt',
+    useRemotePagination: categoryFilter === 'all' && inchargeFilter === 'all',
+    pageSize: 10,
+    resetKey: `${categoryFilter}:${inchargeFilter}`,
   });
 
   return (
@@ -166,7 +186,7 @@ export const VendorsView: React.FC<VendorsViewProps> = ({
 
       {/* Vendors Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {filteredVendors.map((vendor) => {
+        {paginatedVendors.map((vendor) => {
           const vTxList = vendorTransactions.filter((tx) => {
             if (tx.vendorId !== vendor.id) return false;
             if (inchargeFilter !== 'all') {
@@ -285,6 +305,17 @@ export const VendorsView: React.FC<VendorsViewProps> = ({
           );
         })}
       </div>
+
+      {showPagination && (
+        <PaginationControls
+          currentPage={currentPage}
+          totalItems={totalItems}
+          pageSize={10}
+          loading={paginationLoading}
+          itemLabel="vendors"
+          onPageChange={setCurrentPage}
+        />
+      )}
 
       {filteredVendors.length === 0 && (
         <div className="text-center py-12 bg-white border border-slate-200 rounded-2xl">

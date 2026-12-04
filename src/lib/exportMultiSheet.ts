@@ -15,6 +15,22 @@ export interface MultiSheetReportData {
   billType?: 'all' | 'vendor' | 'wages' | 'expenses';
   usePendingAmountForVendor?: boolean;
   vendorPackageAmounts?: Record<string, number>;
+  serviceChargePercent?: number;
+  serviceChargeAmount?: number;
+}
+
+function getPackageServiceCharge(
+  subtotal: number,
+  data: Pick<MultiSheetReportData, 'serviceChargePercent' | 'serviceChargeAmount'>
+): { pct: number; amt: number } {
+  const pct = Math.max(0, Number(data.serviceChargePercent) || 0);
+  const amt =
+    data.serviceChargeAmount !== undefined && data.serviceChargeAmount !== null
+      ? Math.max(0, Math.round((Number(data.serviceChargeAmount) || 0) * 100) / 100)
+      : pct > 0
+        ? Math.round((subtotal * (pct / 100)) * 100) / 100
+        : 0;
+  return { pct, amt };
 }
 
 function getEffectiveVendorAmount(
@@ -843,7 +859,9 @@ function buildSummaryWorksheet(data: MultiSheetReportData): string {
   const totalVendor = vendorBills.reduce((s, v) => s + getEffectiveVendorAmount(v, data), 0);
   const totalWages = dailyWages.reduce((s, w) => s + (Number(w.totalAmount) || 0), 0);
   const totalExpenses = projectExpenses.reduce((s, e) => s + (Number(e.amount) || 0), 0);
-  const grandTotal = totalVendor + totalWages + totalExpenses;
+  const subtotal = Math.round((totalVendor + totalWages + totalExpenses) * 100) / 100;
+  const { pct: serviceChargePct, amt: serviceChargeAmt } = getPackageServiceCharge(subtotal, data);
+  const grandTotal = Math.round((subtotal + serviceChargeAmt) * 100) / 100;
 
   const { rowsXml: headerXml, nextRowIdx, mergeRefs } = buildSheetHeader('CLIENT BILLING SUMMARY', 3, data);
   let rowsXml = headerXml;
@@ -889,10 +907,20 @@ function buildSummaryWorksheet(data: MultiSheetReportData): string {
     </row>\n`;
   rowIdx++;
 
+  // 4. Service Charge (if applicable, right above Grand Total)
+  if (serviceChargeAmt > 0 || serviceChargePct > 0) {
+    rowsXml += `    <row r="${rowIdx}" ht="21" customHeight="1">
+      ${strCell(1, rowIdx, `4. Service Charge (${serviceChargePct}%)`, 8)}
+      ${strCell(2, rowIdx, `${serviceChargePct}% of Calculated Package Total (₹${subtotal.toLocaleString('en-IN')})`, 8)}
+      ${numCell(3, rowIdx, serviceChargeAmt, 7)}
+    </row>\n`;
+    rowIdx++;
+  }
+
   // Grand Total Row
   rowsXml += `    <row r="${rowIdx}" ht="26" customHeight="1">
       ${strCell(1, rowIdx, 'Grand Total Client Payable', 11)}
-      ${strCell(2, rowIdx, 'Sum of all eligible operations & materials', 11)}
+      ${strCell(2, rowIdx, serviceChargeAmt > 0 ? `Sum of all bills + ${serviceChargePct}% Service Charge` : 'Sum of all eligible operations & materials', 11)}
       ${numCell(3, rowIdx, grandTotal, 13)}
     </row>\n`;
 
@@ -1056,12 +1084,27 @@ function buildReceiptWorksheet(data: MultiSheetReportData): string {
     rowIdx++;
   }
 
+  const subtotal = Math.round(grandTotal * 100) / 100;
+  const { pct: serviceChargePct, amt: serviceChargeAmt } = getPackageServiceCharge(subtotal, data);
+  const finalGrandTotal = Math.round((subtotal + serviceChargeAmt) * 100) / 100;
+
+  // Service Charge Row (over Grand Total Row)
+  if (serviceChargeAmt > 0 || serviceChargePct > 0) {
+    rowsXml += `    <row r="${rowIdx}" ht="22" customHeight="1">
+      ${strCell(1, rowIdx, 'Service Charge', 8)}
+      ${emptyCell(2, rowIdx, 5)}
+      ${strCell(3, rowIdx, `Service Charge (${serviceChargePct}% of Calculated Package Total)`, 8)}
+      ${numCell(4, rowIdx, serviceChargeAmt, 7)}
+    </row>\n`;
+    rowIdx++;
+  }
+
   // Grand Total Row
   rowsXml += `    <row r="${rowIdx}" ht="28" customHeight="1">
       ${strCell(1, rowIdx, 'Grand Total', 11)}
       ${emptyCell(2, rowIdx, 11)}
-      ${strCell(3, rowIdx, `Total (${sortedBills.length} Vendor Bills, ${sortedWages.length} Wage Bills, ${sortedExpenses.length} Site Expenses)`, 22)}
-      ${numCell(4, rowIdx, grandTotal, 13)}
+      ${strCell(3, rowIdx, `Total (${sortedBills.length} Vendor Bills, ${sortedWages.length} Wage Bills, ${sortedExpenses.length} Site Expenses${serviceChargeAmt > 0 ? ` + ${serviceChargePct}% Service Charge` : ''})`, 22)}
+      ${numCell(4, rowIdx, finalGrandTotal, 13)}
     </row>\n`;
 
   return wrapWorksheetXml(

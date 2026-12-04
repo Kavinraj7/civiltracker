@@ -12,7 +12,9 @@ import {
   InternalTransaction,
   DailyWageEntry,
   AppUser,
-  BillingPackage
+  BillingPackage,
+  Partner,
+  PartnerTransaction
 } from '@/types';
 import { getWageAmounts, getExpenseAmounts, roundMoney } from '@/lib/utils';
 import { initFirebase, getActiveFirebaseConfig, createFirebaseAuthUser } from '@/lib/firebase';
@@ -31,8 +33,35 @@ import {
   deleteDoc,
   onSnapshot,
   query,
+  orderBy,
+  limit,
+  startAfter,
+  where,
+  getDocs,
+  getCountFromServer,
+  QueryConstraint,
   Firestore
 } from 'firebase/firestore';
+
+export type PaginatedCollectionName =
+  | 'projects'
+  | 'vendors'
+  | 'vendor_transactions'
+  | 'client_payments'
+  | 'project_expenses'
+  | 'internal_transactions'
+  | 'daily_wages'
+  | 'app_users'
+  | 'packages'
+  | 'partners'
+  | 'partner_transactions';
+
+export interface PaginatedPageResult<T> {
+  items: T[];
+  totalCount: number;
+  lastDoc: any | null;
+  hasNextPage: boolean;
+}
 
 interface DataContextType {
   // Current user & auth state
@@ -60,6 +89,8 @@ interface DataContextType {
   dailyWages: DailyWageEntry[];
   appUsers: AppUser[];
   packages: BillingPackage[];
+  partners: Partner[];
+  partnerTransactions: PartnerTransaction[];
 
   // Mutations
   addProject: (p: Omit<Project, 'id' | 'createdAt'>) => Promise<string>;
@@ -141,6 +172,22 @@ interface DataContextType {
   addAppUser: (u: Omit<AppUser, 'id' | 'createdAt'>, password?: string) => Promise<string>;
   deleteAppUser: (id: string) => Promise<void>;
 
+  addPartner: (p: Omit<Partner, 'id' | 'createdAt'>) => Promise<string>;
+  updatePartner: (id: string, updates: Partial<Partner>) => Promise<void>;
+  deletePartner: (id: string) => Promise<void>;
+  addPartnerTransaction: (tx: Omit<PartnerTransaction, 'id' | 'createdAt'>) => Promise<string>;
+  deletePartnerTransaction: (id: string) => Promise<void>;
+
+  fetchCollectionPage: <T extends { id: string }>(params: {
+    collectionName: PaginatedCollectionName;
+    pageSize?: number;
+    cursor?: any;
+    orderByField?: string;
+    whereEquals?: Array<{ field: string; value: string }>;
+    fallbackItems: T[];
+    page: number;
+  }) => Promise<PaginatedPageResult<T>>;
+
   clearAllData: () => void;
   exportBackupJSON: () => string;
   importBackupJSON: (jsonStr: string) => boolean;
@@ -172,6 +219,8 @@ const STORAGE_KEYS = {
   DAILY_WAGES: 'civil_daily_wages_clean',
   APP_USERS: 'civil_app_users_clean',
   PACKAGES: 'civil_packages_clean',
+  PARTNERS: 'civil_partners_clean',
+  PARTNER_TX: 'civil_partner_tx_clean',
   LOCAL_USER: 'civil_local_user_clean',
 };
 
@@ -263,6 +312,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [dailyWages, setDailyWages] = useState<DailyWageEntry[]>([]);
   const [appUsers, setAppUsers] = useState<AppUser[]>([]);
   const [packages, setPackages] = useState<BillingPackage[]>([]);
+  const [partners, setPartners] = useState<Partner[]>([]);
+  const [partnerTransactions, setPartnerTransactions] = useState<PartnerTransaction[]>([]);
 
   // Refs to hold current unsubscription handlers to prevent duplicate listeners
   const authUnsubRef = useRef<(() => void) | null>(null);
@@ -299,7 +350,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setFirebaseError(null);
 
     const syncedCollections = new Set<string>();
-    const totalCollections = 9;
+    const totalCollections = 11;
     const markCollectionSettled = (name: string) => {
       syncedCollections.add(name);
       if (syncedCollections.size >= totalCollections) {
@@ -411,6 +462,24 @@ export function DataProvider({ children }: { children: ReactNode }) {
         markCollectionSettled('packages');
       }, (err) => handleListenerError('packages', err));
 
+      // Partners Listener
+      const unsubPartners = onSnapshot(query(collection(db, 'partners')), (snap) => {
+        const map = new Map<string, Partner>();
+        snap.forEach((d) => map.set(d.id, { ...d.data(), id: d.id } as Partner));
+        const list = Array.from(map.values()).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+        setPartners(list);
+        markCollectionSettled('partners');
+      }, (err) => handleListenerError('partners', err));
+
+      // Partner Transactions Listener
+      const unsubPartnerTxs = onSnapshot(query(collection(db, 'partner_transactions')), (snap) => {
+        const map = new Map<string, PartnerTransaction>();
+        snap.forEach((d) => map.set(d.id, { ...d.data(), id: d.id } as PartnerTransaction));
+        const list = Array.from(map.values()).sort((a, b) => (b.date || b.createdAt || '').localeCompare(a.date || a.createdAt || ''));
+        setPartnerTransactions(list);
+        markCollectionSettled('partner_transactions');
+      }, (err) => handleListenerError('partner_transactions', err));
+
       firestoreUnsubRef.current = () => {
         unsubProjects();
         unsubVendors();
@@ -421,6 +490,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         unsubDw();
         unsubUsers();
         unsubPkgs();
+        unsubPartners();
+        unsubPartnerTxs();
       };
     } catch (err: any) {
       console.warn('Failed to start Firestore listeners:', err);
@@ -448,6 +519,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       const dw = safeGetStorage(STORAGE_KEYS.DAILY_WAGES);
       const us = safeGetStorage(STORAGE_KEYS.APP_USERS);
       const pk = safeGetStorage(STORAGE_KEYS.PACKAGES);
+      const pt = safeGetStorage(STORAGE_KEYS.PARTNERS);
+      const ptx = safeGetStorage(STORAGE_KEYS.PARTNER_TX);
 
       setAllProjects(p ? JSON.parse(p) : []);
       setVendors(v ? JSON.parse(v) : []);
@@ -458,6 +531,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setDailyWages(dw ? JSON.parse(dw) : []);
       setAppUsers(us ? JSON.parse(us) : []);
       setPackages(pk ? JSON.parse(pk) : []);
+      setPartners(pt ? JSON.parse(pt) : []);
+      setPartnerTransactions(ptx ? JSON.parse(ptx) : []);
       initialLoadedRef.current = true;
     } catch (e) {
       console.error('LocalStorage read error:', e);
@@ -470,6 +545,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setDailyWages([]);
       setAppUsers([]);
       setPackages([]);
+      setPartners([]);
+      setPartnerTransactions([]);
       initialLoadedRef.current = true;
     }
   };
@@ -584,6 +661,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
     if (!initialLoadedRef.current) return;
     safeSetStorage(STORAGE_KEYS.PACKAGES, JSON.stringify(packages));
   }, [packages]);
+  useEffect(() => {
+    if (!initialLoadedRef.current) return;
+    safeSetStorage(STORAGE_KEYS.PARTNERS, JSON.stringify(partners));
+  }, [partners]);
+  useEffect(() => {
+    if (!initialLoadedRef.current) return;
+    safeSetStorage(STORAGE_KEYS.PARTNER_TX, JSON.stringify(partnerTransactions));
+  }, [partnerTransactions]);
 
   // Determine current user role: 'Owner' or 'Incharge'
   const currentUserRole: 'Owner' | 'Incharge' = useMemo(() => {
@@ -753,6 +838,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setDailyWages([]);
       setAppUsers([]);
       setPackages([]);
+      setPartners([]);
+      setPartnerTransactions([]);
       initialLoadedRef.current = false;
     }
     stopFirestoreListeners();
@@ -2178,6 +2265,76 @@ export function DataProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  // Partners CRUD (Independent partner profiles & transactions without login credentials)
+  const addPartner = async (p: Omit<Partner, 'id' | 'createdAt'>): Promise<string> => {
+    const id = genId('ptr');
+    const newPartner: Partner = {
+      ...p,
+      id,
+      createdAt: new Date().toISOString(),
+    };
+    setPartners((prev) => upsertItem(prev, newPartner));
+
+    const { db, isConfigured } = initFirebase();
+    if (isConfigured && db) {
+      await setDoc(doc(db, 'partners', id), cleanForFirestore(newPartner));
+    }
+    return id;
+  };
+
+  const updatePartner = async (id: string, updates: Partial<Partner>) => {
+    setPartners((prev) => prev.map((p) => (p.id === id ? { ...p, ...updates } : p)));
+
+    const { db, isConfigured } = initFirebase();
+    if (isConfigured && db) {
+      await setDoc(doc(db, 'partners', id), cleanForFirestore(updates), { merge: true });
+    }
+  };
+
+  const deletePartner = async (id: string) => {
+    const matchingTxs = partnerTransactions.filter((t) => t.partnerId === id);
+    setPartners((prev) => prev.filter((p) => p.id !== id));
+    setPartnerTransactions((prev) => prev.filter((t) => t.partnerId !== id));
+
+    const { db, isConfigured } = initFirebase();
+    if (isConfigured && db) {
+      try {
+        await deleteDoc(doc(db, 'partners', id));
+        await Promise.all(
+          matchingTxs.map((t) => deleteDoc(doc(db, 'partner_transactions', t.id)).catch(() => { }))
+        );
+      } catch (err) {
+        console.error('Error deleting partner records:', err);
+      }
+    }
+  };
+
+  const addPartnerTransaction = async (tx: Omit<PartnerTransaction, 'id' | 'createdAt'>): Promise<string> => {
+    const id = genId('ptx');
+    const newTx: PartnerTransaction = {
+      ...tx,
+      id,
+      amount: Math.max(0, roundMoney(tx.amount)),
+      createdAt: new Date().toISOString(),
+    };
+    setPartnerTransactions((prev) => upsertItem(prev, newTx));
+
+    const { db, isConfigured } = initFirebase();
+    if (isConfigured && db) {
+      await setDoc(doc(db, 'partner_transactions', id), cleanForFirestore(newTx));
+    }
+    return id;
+  };
+
+  const deletePartnerTransaction = async (id: string) => {
+    setPartnerTransactions((prev) => prev.filter((t) => t.id !== id));
+
+    const { db, isConfigured } = initFirebase();
+    if (isConfigured && db) {
+      await deleteDoc(doc(db, 'partner_transactions', id));
+    }
+  };
+
   // Clear data utility
   const clearAllData = () => {
     if (currentUserRole !== 'Owner') {
@@ -2192,6 +2349,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setDailyWages([]);
     setAppUsers([]);
     setPackages([]);
+    setPartners([]);
+    setPartnerTransactions([]);
 
     safeRemoveStorage(STORAGE_KEYS.PROJECTS);
     safeRemoveStorage(STORAGE_KEYS.VENDORS);
@@ -2202,6 +2361,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
     safeRemoveStorage(STORAGE_KEYS.DAILY_WAGES);
     safeRemoveStorage(STORAGE_KEYS.APP_USERS);
     safeRemoveStorage(STORAGE_KEYS.PACKAGES);
+    safeRemoveStorage(STORAGE_KEYS.PARTNERS);
+    safeRemoveStorage(STORAGE_KEYS.PARTNER_TX);
   };
 
   const exportBackupJSON = (): string => {
@@ -2215,6 +2376,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       internalTransactions,
       dailyWages,
       appUsers,
+      partners,
+      partnerTransactions,
     };
     return JSON.stringify(data, null, 2);
   };
@@ -2230,6 +2393,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       if (data.internalTransactions) setInternalTransactions(data.internalTransactions);
       if (data.dailyWages) setDailyWages(data.dailyWages);
       if (data.appUsers) setAppUsers(data.appUsers);
+      if (data.partners) setPartners(data.partners);
+      if (data.partnerTransactions) setPartnerTransactions(data.partnerTransactions);
       return true;
     } catch (e) {
       console.error('Import error:', e);
@@ -2292,6 +2457,90 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return visibleInternalTransactions.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
   }, [visibleInternalTransactions]);
 
+  const fetchCollectionPage = async <T extends { id: string }>({
+    collectionName,
+    pageSize = 10,
+    cursor = null,
+    orderByField = 'createdAt',
+    whereEquals = [],
+    fallbackItems,
+    page,
+  }: {
+    collectionName: PaginatedCollectionName;
+    pageSize?: number;
+    cursor?: any;
+    orderByField?: string;
+    whereEquals?: Array<{ field: string; value: string }>;
+    fallbackItems: T[];
+    page: number;
+  }): Promise<PaginatedPageResult<T>> => {
+    const sliceFallback = (): PaginatedPageResult<T> => {
+      const startIdx = Math.max(0, (page - 1) * pageSize);
+      const sliced = fallbackItems.slice(startIdx, startIdx + pageSize);
+      return {
+        items: sliced,
+        totalCount: fallbackItems.length,
+        lastDoc: null,
+        hasNextPage: startIdx + pageSize < fallbackItems.length,
+      };
+    };
+
+    const { db, isConfigured } = initFirebase();
+    if (!isConfigured || !db || !currentUser) {
+      return sliceFallback();
+    }
+
+    try {
+      const colRef = collection(db, collectionName);
+      const whereConstraints: QueryConstraint[] = whereEquals.map((w) =>
+        where(w.field, '==', w.value)
+      );
+
+      let totalCount = fallbackItems.length;
+      try {
+        const countSnap = await getCountFromServer(
+          whereConstraints.length > 0 ? query(colRef, ...whereConstraints) : query(colRef)
+        );
+        totalCount = Math.max(countSnap.data().count, fallbackItems.length);
+      } catch {
+        totalCount = fallbackItems.length;
+      }
+
+      const pageConstraints: QueryConstraint[] = [
+        ...whereConstraints,
+        orderBy(orderByField, 'desc'),
+        ...(cursor ? [startAfter(cursor)] : []),
+        limit(pageSize),
+      ];
+
+      const snap = await getDocs(query(colRef, ...pageConstraints));
+      const fetchedItems = snap.docs.map((d) => {
+        const remote = { ...d.data(), id: d.id } as T;
+        const localMatch = fallbackItems.find((item) => item.id === d.id);
+        return localMatch || remote;
+      });
+
+      // Fallback cleanly if older legacy docs lack orderByField and caused empty page
+      if (fetchedItems.length === 0 && fallbackItems.length > 0) {
+        return sliceFallback();
+      }
+
+      const lastDoc = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+      return {
+        items: fetchedItems,
+        totalCount,
+        lastDoc,
+        hasNextPage: page * pageSize < totalCount && snap.docs.length === pageSize,
+      };
+    } catch (err: any) {
+      // Gracefully fall back if a compound query needs a Firestore composite index not yet deployed
+      if (err?.code !== 'failed-precondition') {
+        console.warn(`Paginated fetch fallback for ${collectionName}:`, err?.message || err);
+      }
+      return sliceFallback();
+    }
+  };
+
   return (
     <DataContext.Provider
       value={{
@@ -2316,6 +2565,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         dailyWages: visibleDailyWages,
         appUsers,
         packages: visiblePackages,
+        partners,
+        partnerTransactions,
 
         addProject,
         updateProject,
@@ -2363,6 +2614,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
         addAppUser,
         deleteAppUser,
+
+        addPartner,
+        updatePartner,
+        deletePartner,
+        addPartnerTransaction,
+        deletePartnerTransaction,
+
+        fetchCollectionPage,
 
         clearAllData,
         exportBackupJSON,

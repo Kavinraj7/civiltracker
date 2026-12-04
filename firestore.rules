@@ -68,6 +68,14 @@ service cloud.firestore {
       allow read, write: if isAuthenticated();
     }
 
+    match /partners/{id} {
+      allow read, write: if isAuthenticated();
+    }
+
+    match /partner_transactions/{id} {
+      allow read, write: if isAuthenticated();
+    }
+
     // Default deny for unmatched document paths
     match /{document=**} {
       allow read, write: if false;

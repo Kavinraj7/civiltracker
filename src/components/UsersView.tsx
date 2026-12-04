@@ -19,6 +19,8 @@ import {
 } from 'lucide-react';
 import { formatDate } from '@/lib/utils';
 import { ConfirmDeleteModal } from '@/components/ConfirmDeleteModal';
+import { usePaginatedData } from '@/lib/usePaginatedData';
+import { PaginationControls } from '@/components/PaginationControls';
 
 interface UsersViewProps {
   onOpenNewUser: () => void;
@@ -37,6 +39,25 @@ export const UsersView: React.FC<UsersViewProps> = ({ onOpenNewUser }) => {
       (u.phone && u.phone.includes(search));
     const matchesRole = roleFilter === 'all' || u.role === roleFilter;
     return matchesSearch && matchesRole;
+  });
+
+  const isSearchActive = search.trim().length > 0;
+  const {
+    paginatedItems: paginatedUsers,
+    currentPage,
+    setCurrentPage,
+    totalItems,
+    loading: paginationLoading,
+    showPagination,
+  } = usePaginatedData({
+    items: filteredUsers,
+    isSearchActive,
+    collectionName: 'app_users',
+    orderByField: 'createdAt',
+    whereEquals: roleFilter !== 'all' ? [{ field: 'role', value: roleFilter }] : undefined,
+    useRemotePagination: true,
+    pageSize: 10,
+    resetKey: roleFilter,
   });
 
   const getAssignedProjects = (user: AppUser) => {
@@ -176,7 +197,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ onOpenNewUser }) => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredUsers.map((user) => {
+                {paginatedUsers.map((user) => {
                   const assigned = getAssignedProjects(user);
                   const isCurrent = currentUser?.email.toLowerCase() === user.email.toLowerCase();
 
@@ -269,6 +290,18 @@ export const UsersView: React.FC<UsersViewProps> = ({ onOpenNewUser }) => {
               </tbody>
             </table>
           </div>
+          {showPagination && (
+            <div className="p-3 border-t border-slate-200 bg-slate-50/40">
+              <PaginationControls
+                currentPage={currentPage}
+                totalItems={totalItems}
+                pageSize={10}
+                loading={paginationLoading}
+                itemLabel="members"
+                onPageChange={setCurrentPage}
+              />
+            </div>
+          )}
         </div>
       )}
 

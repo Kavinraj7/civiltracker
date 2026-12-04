@@ -20,6 +20,8 @@ import {
 } from 'lucide-react';
 import { formatCurrency, formatCompactNumber, formatDate, getWageAmounts, getExpenseAmounts } from '@/lib/utils';
 import { Project } from '@/types';
+import { usePaginatedData } from '@/lib/usePaginatedData';
+import { PaginationControls } from '@/components/PaginationControls';
 
 interface DashboardViewProps {
   onOpenNewProject: () => void;
@@ -61,8 +63,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     totalInternalTransfersVolume,
   } = useData();
 
-  // Calculate per-project KPI details
-  const projectStats = projects.map((p) => {
+  const {
+    paginatedItems: paginatedProjects,
+    currentPage: projectsPage,
+    setCurrentPage: setProjectsPage,
+    totalItems: totalProjectsCount,
+    loading: projectsLoading,
+    showPagination: showProjectsPagination,
+  } = usePaginatedData({
+    items: projects,
+    collectionName: 'projects',
+    orderByField: 'createdAt',
+    useRemotePagination: currentUserRole !== 'Incharge',
+    pageSize: 10,
+  });
+
+  // Calculate per-project KPI details for visible page projects
+  const projectStats = paginatedProjects.map((p) => {
     const income = clientPayments
       .filter((cp) => cp.projectId === p.id)
       .reduce((sum, cp) => sum + (Number(cp.amount) || 0), 0);
@@ -390,6 +407,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           ))}
         </div>
+
+        {showProjectsPagination && (
+          <PaginationControls
+            currentPage={projectsPage}
+            totalItems={totalProjectsCount}
+            pageSize={10}
+            loading={projectsLoading}
+            itemLabel="projects"
+            onPageChange={setProjectsPage}
+          />
+        )}
       </div>
 
       {/* Recent Activity Tables Row */}

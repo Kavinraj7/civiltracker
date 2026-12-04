@@ -23,6 +23,8 @@ import { ConfirmDeleteModal } from '@/components/ConfirmDeleteModal';
 import { ConfirmClaimModal } from '@/components/ConfirmClaimModal';
 import { MakePaymentModal } from '@/components/MakePaymentModal';
 import { VendorTransactionModal } from '@/components/VendorTransactionModal';
+import { usePaginatedData } from '@/lib/usePaginatedData';
+import { PaginationControls } from '@/components/PaginationControls';
 
 interface VendorDetailScreenProps {
   vendor: Vendor;
@@ -82,6 +84,29 @@ export const VendorDetailScreen: React.FC<VendorDetailScreenProps> = ({
   const totalBilled = filteredTransactions.reduce((sum, tx) => sum + (Number(tx.totalAmount) || 0), 0);
   const totalPaid = filteredTransactions.reduce((sum, tx) => sum + (Number(tx.paidAmount) || 0), 0);
   const totalPending = filteredTransactions.reduce((sum, tx) => sum + (Number(tx.pendingAmount) || 0), 0);
+
+  const {
+    paginatedItems: paginatedTransactions,
+    currentPage,
+    setCurrentPage,
+    totalItems,
+    loading: paginationLoading,
+    showPagination,
+  } = usePaginatedData({
+    items: filteredTransactions,
+    collectionName: 'vendor_transactions',
+    orderByField: 'createdAt',
+    whereEquals:
+      projectFilter !== 'all'
+        ? [
+            { field: 'vendorId', value: vendor.id },
+            { field: 'projectId', value: projectFilter },
+          ]
+        : [{ field: 'vendorId', value: vendor.id }],
+    useRemotePagination: inchargeFilter === 'all',
+    pageSize: 10,
+    resetKey: `${vendor.id}:${projectFilter}:${inchargeFilter}`,
+  });
 
   const handleDeleteVendorConfirm = async () => {
     await deleteVendor(vendor.id);
@@ -304,7 +329,7 @@ export const VendorDetailScreen: React.FC<VendorDetailScreenProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredTransactions.map((tx) => {
+                {paginatedTransactions.map((tx) => {
                   const proj = projects.find((p) => p.id === tx.projectId);
                   const isExpanded = expandedTxId === tx.id;
                   const hasItems = tx.items && tx.items.length > 0;
@@ -470,6 +495,18 @@ export const VendorDetailScreen: React.FC<VendorDetailScreenProps> = ({
                 })}
               </tbody>
             </table>
+            {showPagination && (
+              <div className="p-3 border-t border-slate-200 bg-slate-50/40">
+                <PaginationControls
+                  currentPage={currentPage}
+                  totalItems={totalItems}
+                  pageSize={10}
+                  loading={paginationLoading}
+                  itemLabel="bills"
+                  onPageChange={setCurrentPage}
+                />
+              </div>
+            )}
           </div>
         )}
       </div>

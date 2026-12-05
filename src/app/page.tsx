@@ -18,6 +18,7 @@ import { InternalTransferModal } from '@/components/InternalTransferModal';
 import { PackagesView } from '@/components/PackagesView';
 import { PartnersView } from '@/components/PartnersView';
 import { PartnerDetailScreen } from '@/components/PartnerDetailScreen';
+import { QuotationsView } from '@/components/QuotationsView';
 import { UsersView } from '@/components/UsersView';
 import { NewUserModal } from '@/components/NewUserModal';
 import { AuthScreen } from '@/components/AuthScreen';
@@ -123,6 +124,7 @@ export default function Home() {
     { id: 'transactions', label: 'Ledger' },
     { id: 'packages', label: 'Packages' },
     { id: 'partners', label: 'Partners' },
+    { id: 'quotations', label: 'Quotations' },
     ...(currentUserRole === 'Owner' ? [{ id: 'users', label: 'Team' }] : []),
   ];
 
@@ -293,6 +295,10 @@ export default function Home() {
 
               {activeTab === 'partners' && (
                 <PartnersView onSelectPartner={(p) => setSelectedPartnerId(p.id)} />
+              )}
+
+              {activeTab === 'quotations' && (
+                <QuotationsView />
               )}
 
               {activeTab === 'vendors' && (

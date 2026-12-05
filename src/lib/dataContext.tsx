@@ -14,7 +14,8 @@ import {
   AppUser,
   BillingPackage,
   Partner,
-  PartnerTransaction
+  PartnerTransaction,
+  Quotation
 } from '@/types';
 import { getWageAmounts, getExpenseAmounts, roundMoney } from '@/lib/utils';
 import { initFirebase, getActiveFirebaseConfig, createFirebaseAuthUser } from '@/lib/firebase';
@@ -54,7 +55,8 @@ export type PaginatedCollectionName =
   | 'app_users'
   | 'packages'
   | 'partners'
-  | 'partner_transactions';
+  | 'partner_transactions'
+  | 'quotations';
 
 export interface PaginatedPageResult<T> {
   items: T[];
@@ -91,6 +93,7 @@ interface DataContextType {
   packages: BillingPackage[];
   partners: Partner[];
   partnerTransactions: PartnerTransaction[];
+  quotations: Quotation[];
 
   // Mutations
   addProject: (p: Omit<Project, 'id' | 'createdAt'>) => Promise<string>;
@@ -178,6 +181,12 @@ interface DataContextType {
   addPartnerTransaction: (tx: Omit<PartnerTransaction, 'id' | 'createdAt'>) => Promise<string>;
   deletePartnerTransaction: (id: string) => Promise<void>;
 
+  addQuotation: (
+    q: Omit<Quotation, 'id' | 'createdAt' | 'quotationNumber'> & { quotationNumber?: string }
+  ) => Promise<string>;
+  updateQuotation: (id: string, updates: Partial<Quotation>) => Promise<void>;
+  deleteQuotation: (id: string) => Promise<void>;
+
   fetchCollectionPage: <T extends { id: string }>(params: {
     collectionName: PaginatedCollectionName;
     pageSize?: number;
@@ -221,6 +230,7 @@ const STORAGE_KEYS = {
   PACKAGES: 'civil_packages_clean',
   PARTNERS: 'civil_partners_clean',
   PARTNER_TX: 'civil_partner_tx_clean',
+  QUOTATIONS: 'civil_quotations_clean',
   LOCAL_USER: 'civil_local_user_clean',
 };
 
@@ -314,6 +324,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [packages, setPackages] = useState<BillingPackage[]>([]);
   const [partners, setPartners] = useState<Partner[]>([]);
   const [partnerTransactions, setPartnerTransactions] = useState<PartnerTransaction[]>([]);
+  const [quotations, setQuotations] = useState<Quotation[]>([]);
 
   // Refs to hold current unsubscription handlers to prevent duplicate listeners
   const authUnsubRef = useRef<(() => void) | null>(null);
@@ -350,7 +361,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setFirebaseError(null);
 
     const syncedCollections = new Set<string>();
-    const totalCollections = 11;
+    const totalCollections = 12;
     const markCollectionSettled = (name: string) => {
       syncedCollections.add(name);
       if (syncedCollections.size >= totalCollections) {
@@ -480,6 +491,15 @@ export function DataProvider({ children }: { children: ReactNode }) {
         markCollectionSettled('partner_transactions');
       }, (err) => handleListenerError('partner_transactions', err));
 
+      // Quotations Listener
+      const unsubQuotations = onSnapshot(query(collection(db, 'quotations')), (snap) => {
+        const map = new Map<string, Quotation>();
+        snap.forEach((d) => map.set(d.id, { ...d.data(), id: d.id } as Quotation));
+        const list = Array.from(map.values()).sort((a, b) => (b.createdAt || b.date || '').localeCompare(a.createdAt || a.date || ''));
+        setQuotations(list);
+        markCollectionSettled('quotations');
+      }, (err) => handleListenerError('quotations', err));
+
       firestoreUnsubRef.current = () => {
         unsubProjects();
         unsubVendors();
@@ -492,6 +512,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         unsubPkgs();
         unsubPartners();
         unsubPartnerTxs();
+        unsubQuotations();
       };
     } catch (err: any) {
       console.warn('Failed to start Firestore listeners:', err);
@@ -521,6 +542,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       const pk = safeGetStorage(STORAGE_KEYS.PACKAGES);
       const pt = safeGetStorage(STORAGE_KEYS.PARTNERS);
       const ptx = safeGetStorage(STORAGE_KEYS.PARTNER_TX);
+      const qtn = safeGetStorage(STORAGE_KEYS.QUOTATIONS);
 
       setAllProjects(p ? JSON.parse(p) : []);
       setVendors(v ? JSON.parse(v) : []);
@@ -533,6 +555,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setPackages(pk ? JSON.parse(pk) : []);
       setPartners(pt ? JSON.parse(pt) : []);
       setPartnerTransactions(ptx ? JSON.parse(ptx) : []);
+      setQuotations(qtn ? JSON.parse(qtn) : []);
       initialLoadedRef.current = true;
     } catch (e) {
       console.error('LocalStorage read error:', e);
@@ -547,6 +570,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setPackages([]);
       setPartners([]);
       setPartnerTransactions([]);
+      setQuotations([]);
       initialLoadedRef.current = true;
     }
   };
@@ -669,6 +693,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
     if (!initialLoadedRef.current) return;
     safeSetStorage(STORAGE_KEYS.PARTNER_TX, JSON.stringify(partnerTransactions));
   }, [partnerTransactions]);
+  useEffect(() => {
+    if (!initialLoadedRef.current) return;
+    safeSetStorage(STORAGE_KEYS.QUOTATIONS, JSON.stringify(quotations));
+  }, [quotations]);
 
   // Determine current user role: 'Owner' or 'Incharge'
   const currentUserRole: 'Owner' | 'Incharge' = useMemo(() => {
@@ -840,6 +868,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setPackages([]);
       setPartners([]);
       setPartnerTransactions([]);
+      setQuotations([]);
       initialLoadedRef.current = false;
     }
     stopFirestoreListeners();
@@ -2335,6 +2364,46 @@ export function DataProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  // Quotations CRUD
+  const addQuotation = async (
+    q: Omit<Quotation, 'id' | 'createdAt' | 'quotationNumber'> & { quotationNumber?: string }
+  ): Promise<string> => {
+    const id = genId('qtn');
+    const quotationNumber = q.quotationNumber || `QTN-${String(quotations.length + 1).padStart(3, '0')}`;
+    const newQuotation: Quotation = {
+      ...q,
+      id,
+      quotationNumber,
+      totalAmount: Math.max(0, roundMoney(q.totalAmount)),
+      createdAt: new Date().toISOString(),
+    };
+    setQuotations((prev) => upsertItem(prev, newQuotation));
+
+    const { db, isConfigured } = initFirebase();
+    if (isConfigured && db) {
+      await setDoc(doc(db, 'quotations', id), cleanForFirestore(newQuotation));
+    }
+    return id;
+  };
+
+  const updateQuotation = async (id: string, updates: Partial<Quotation>) => {
+    setQuotations((prev) => prev.map((q) => (q.id === id ? { ...q, ...updates } : q)));
+
+    const { db, isConfigured } = initFirebase();
+    if (isConfigured && db) {
+      await setDoc(doc(db, 'quotations', id), cleanForFirestore(updates), { merge: true });
+    }
+  };
+
+  const deleteQuotation = async (id: string) => {
+    setQuotations((prev) => prev.filter((q) => q.id !== id));
+
+    const { db, isConfigured } = initFirebase();
+    if (isConfigured && db) {
+      await deleteDoc(doc(db, 'quotations', id));
+    }
+  };
+
   // Clear data utility
   const clearAllData = () => {
     if (currentUserRole !== 'Owner') {
@@ -2351,6 +2420,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setPackages([]);
     setPartners([]);
     setPartnerTransactions([]);
+    setQuotations([]);
 
     safeRemoveStorage(STORAGE_KEYS.PROJECTS);
     safeRemoveStorage(STORAGE_KEYS.VENDORS);
@@ -2363,6 +2433,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     safeRemoveStorage(STORAGE_KEYS.PACKAGES);
     safeRemoveStorage(STORAGE_KEYS.PARTNERS);
     safeRemoveStorage(STORAGE_KEYS.PARTNER_TX);
+    safeRemoveStorage(STORAGE_KEYS.QUOTATIONS);
   };
 
   const exportBackupJSON = (): string => {
@@ -2378,6 +2449,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       appUsers,
       partners,
       partnerTransactions,
+      quotations,
     };
     return JSON.stringify(data, null, 2);
   };
@@ -2395,6 +2467,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       if (data.appUsers) setAppUsers(data.appUsers);
       if (data.partners) setPartners(data.partners);
       if (data.partnerTransactions) setPartnerTransactions(data.partnerTransactions);
+      if (data.quotations) setQuotations(data.quotations);
       return true;
     } catch (e) {
       console.error('Import error:', e);
@@ -2567,6 +2640,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         packages: visiblePackages,
         partners,
         partnerTransactions,
+        quotations,
 
         addProject,
         updateProject,
@@ -2620,6 +2694,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
         deletePartner,
         addPartnerTransaction,
         deletePartnerTransaction,
+
+        addQuotation,
+        updateQuotation,
+        deleteQuotation,
 
         fetchCollectionPage,
 

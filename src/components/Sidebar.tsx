@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   Users,
   FileSpreadsheet,
+  FileText,
   Package,
   Handshake,
   X
@@ -40,6 +41,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     vendors,
     packages,
     partners,
+    quotations,
     appUsers,
     currentUserRole,
     currentUser,
@@ -84,6 +86,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'Partners',
       icon: Handshake,
       badge: partners.length > 0 ? partners.length.toString() : null,
+    },
+    {
+      id: 'quotations',
+      label: 'Quotations',
+      icon: FileText,
+      badge: quotations.length > 0 ? quotations.length.toString() : null,
     },
     ...(currentUserRole === 'Owner'
       ? [

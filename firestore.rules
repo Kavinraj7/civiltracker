@@ -76,6 +76,14 @@ service cloud.firestore {
       allow read, write: if isAuthenticated();
     }
 
+    match /quotations/{id} {
+      allow read, write: if isAuthenticated();
+    }
+
+    match /quotations/{id} {
+      allow read, write: if isAuthenticated();
+    }
+
     // Default deny for unmatched document paths
     match /{document=**} {
       allow read, write: if false;

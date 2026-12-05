@@ -269,6 +269,32 @@ export interface PartnerTransaction {
   createdAt: string;
 }
 
+export interface QuotationSpecSection {
+  title: string;
+  items: string[];
+}
+
+export interface QuotationItem {
+  id: string;
+  slNo: string;
+  description: string;
+  qty: string;
+  amount: number;
+}
+
+export interface Quotation {
+  id: string;
+  quotationNumber: string;
+  date: string;
+  toRecipient: string;
+  introText: string;
+  items: QuotationItem[];
+  totalAmount: number;
+  extraAmenitiesNote: string;
+  regardsName: string;
+  createdAt: string;
+}
+
 export interface UserRole {
   email: string;
   role: 'admin' | 'viewer';
